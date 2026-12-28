@@ -1,0 +1,365 @@
+import http from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { extname, join, normalize, sep } from 'node:path';
+import { db, jeton, chiffres, verifierCode, fichierCodes, reglage, regler } from './db.mjs';
+import { PLATS, RESTAURANTS, FRAIS, PAIEMENTS, PREPARATION_MIN, SUR_PLACE } from './config.mjs';
+import { devis } from './geo.mjs';
+import { Refus, refuser, resto, texte, position, telephone, instant, appliquerCarte, calculerFormules, calculerCreneaux, vueCommande, vueReservation, verifierLignes, verifierReservation, monnaieValide, ETAPES_CUISINE, ETAPES_TABLE } from './regles.mjs';
+
+const DEV = process.argv.includes('--dev');
+const DEMO = DEV || process.env.DEMO === '1';
+const PORT = Number(process.env.PORT || 5180);
+const HOST = process.env.HOST || 'localhost';
+
+
+// ---------- Limites d'appels ----------
+const seaux = new Map();
+// Derrière un serveur HTTPS (PROXY=1), l'adresse du client est la dernière ajoutée par ce serveur.
+const adresse = (req) => (process.env.PROXY === '1' && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
+// Les opérateurs mobiles partagent une adresse entre des milliers de clients :
+// les limites par adresse sont larges, les limites serrées se comptent par compte (qui).
+function limiter(req, nom, max, ms, qui = adresse(req)) {
+  const cle = `${nom}:${qui}`, t = Date.now();
+  const s = (seaux.get(cle) || []).filter((x) => t - x < ms);
+  if (s.length >= max) refuser(429, 'Trop de tentatives. Patientez quelques minutes.');
+  s.push(t); seaux.set(cle, s);
+}
+setInterval(() => { const t = Date.now(); for (const [k, s] of seaux) if (t - s.at(-1) > 9e5) seaux.delete(k); }, 3e5).unref();
+
+// ---------- Carte ----------
+function carte() {
+  const mod = new Map(db.prepare('SELECT * FROM carte').all().map((c) => [c.plat_id, c]));
+  return appliquerCarte((id) => { const m = mod.get(id); return m && { prix: JSON.parse(m.prix), dispo: !!m.dispo }; });
+}
+const ouvert = () => reglage('ouvert', '1') === '1';
+
+const formules = () => calculerFormules(carte());
+
+// ---------- Tables ----------
+const prises = (restaurant) => db.prepare("SELECT debut, personnes FROM reservations WHERE restaurant_id=? AND debut>? AND statut IN ('confirmee','arrivee')").all(restaurant, Date.now() - 864e5);
+const creneaux = (restaurant, date, t = Date.now()) => calculerCreneaux(prises(restaurant), date, t);
+
+// ---------- Vues ----------
+const livreur = (id) => (id ? db.prepare('SELECT id,nom,tel,actif,lat,lng,vu FROM livreurs WHERE id=?').get(id) : null);
+
+function vueBase(c) {
+  return vueCommande({ ...c, lignes: JSON.parse(c.lignes), trajet: JSON.parse(c.trajet), histo: JSON.parse(c.histo) }, livreur(c.livreur_id));
+}
+const vueClient = (c) => ({
+  ...vueBase(c), prenom: c.prenom, code: c.code,
+  offres: !!db.prepare('SELECT offres FROM clients WHERE id=?').get(c.client_id)?.offres,
+});
+const vueEquipe = (c) => ({ ...vueBase(c), prenom: c.prenom, tel: c.tel }); // jamais le code de remise
+
+const vueTable = (r) => vueReservation({ ...r, formules: JSON.parse(r.formules) });
+const vueTableClient = (r) => ({ ...vueTable(r), code: r.code });
+const vueTableEquipe = (r) => ({ ...vueTable(r), code: r.code, tel: r.tel });
+
+function commandesPour(s) {
+  const depuis = Date.now() - 24 * 3600e3;
+  const q = s.role === 'cuisine'
+    ? db.prepare('SELECT * FROM commandes WHERE cree>? ORDER BY cree DESC LIMIT 200').all(depuis)
+    : db.prepare("SELECT * FROM commandes WHERE cree>? AND statut IN ('cuisine','prete','route') AND (livreur_id IS NULL OR livreur_id=?) ORDER BY cree LIMIT 60").all(depuis, s.livreur_id);
+  return q.map((c) => {
+    const v = vueEquipe(c);
+    // Tant qu'il n'a pas accepté, le livreur ne voit ni nom ni numéro du client.
+    if (s.role === 'livreur' && c.livreur_id !== s.livreur_id) { delete v.prenom; delete v.tel; }
+    return v;
+  });
+}
+const etatEquipe = (s) => ({
+  commandes: commandesPour(s), ouvert: ouvert(), role: s.role, demo: DEMO, moi: livreur(s.livreur_id),
+  ...(s.role === 'cuisine' ? { livreurs: db.prepare('SELECT id,nom,actif,lat,lng,vu FROM livreurs').all(), inscrits: db.prepare('SELECT COUNT(*) n, SUM(offres) o FROM clients').get(), tables: db.prepare('SELECT * FROM reservations WHERE debut>? ORDER BY debut LIMIT 400').all(Date.now() - 12 * 3600e3).map(vueTableEquipe) } : {}),
+});
+
+// ---------- Temps réel (SSE) ----------
+const fluxClients = new Map(), fluxEquipe = new Set();
+const envoyer = (res, data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+function diffuser(commande) {
+  if (commande) for (const r of fluxClients.get(commande.token) || []) envoyer(r, vueClient(commande));
+  for (const f of fluxEquipe) envoyer(f.res, etatEquipe(f.session));
+}
+function diffuserTable(r) { for (const f of fluxClients.get(r.token) || []) envoyer(f, vueTableClient(r)); for (const f of fluxEquipe) if (f.session.role === 'cuisine') envoyer(f.res, etatEquipe(f.session)); }
+function fluxClient(req, res, t, premier) {
+  if (!fluxClients.has(t)) fluxClients.set(t, new Set());
+  const s = fluxClients.get(t);
+  ouvrirFlux(req, res, () => s.add(res), () => { s.delete(res); if (!s.size) fluxClients.delete(t); }, premier);
+}
+setInterval(() => { for (const s of fluxClients.values()) for (const r of s) r.write(': ok\n\n'); for (const f of fluxEquipe) f.res.write(': ok\n\n'); }, 25000).unref();
+function ouvrirFlux(req, res, ajouter, retirer, premier) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  envoyer(res, premier); ajouter(); req.on('close', retirer);
+}
+
+// ---------- Outils ----------
+async function corps(req) {
+  if (!(req.headers['content-type'] || '').startsWith('application/json')) refuser(415, 'Format non pris en charge.');
+  let t = '';
+  for await (const m of req) { t += m; if (t.length > 20000) refuser(413, 'Demande trop longue.'); }
+  try { const j = JSON.parse(t || '{}'); if (j && typeof j === 'object') return j; } catch { /* refusé dessous */ }
+  refuser(400, 'Demande illisible.');
+}
+function equipe(req, role) {
+  // Un cookie par rôle : cuisine et livreur peuvent être ouverts sur le même appareil.
+  const r = role || (new URL(req.url, 'http://x').searchParams.get('r') === 'livreur' ? 'livreur' : 'cuisine');
+  const j = new RegExp(`(?:^|;\\s*)equipe_${r}=([\\w-]+)`).exec(req.headers.cookie || '')?.[1];
+  const s = j && db.prepare('SELECT * FROM equipe WHERE jeton=? AND expire>?').get(j, Date.now());
+  if (!s) refuser(401, 'Connectez-vous.');
+  if (s.role !== r) refuser(403, 'Accès réservé.');
+  return s;
+}
+const parToken = (t) => db.prepare('SELECT * FROM commandes WHERE token=?').get(t) || refuser(404, 'Commande introuvable.');
+const tableParToken = (t) => db.prepare('SELECT * FROM reservations WHERE token=?').get(t) || refuser(404, 'Réservation introuvable.');
+function etapeTable(r, statut) {
+  db.prepare('UPDATE reservations SET statut=? WHERE id=?').run(statut, r.id);
+  const n = { ...r, statut }; diffuserTable(n); return n;
+}
+function etape(c, statut, plus = {}) {
+  const histo = JSON.parse(c.histo); histo.push({ statut, le: Date.now() });
+  db.prepare('UPDATE commandes SET statut=?, histo=?, livreur_id=? WHERE id=?').run(statut, JSON.stringify(histo), plus.livreur ?? c.livreur_id, c.id);
+  const n = db.prepare('SELECT * FROM commandes WHERE id=?').get(c.id);
+  diffuser(n); return n;
+}
+
+// ---------- Routes ----------
+const routes = {
+  'GET /api/carte': () => ({ plats: carte(), formules: formules(), surPlace: SUR_PLACE, restaurants: RESTAURANTS, frais: FRAIS, ouvert: ouvert(), demo: DEMO }),
+
+  async 'POST /api/optin'(req) {
+    limiter(req, 'optin', 150, 6e5);
+    const b = await corps(req), prenom = texte(b.prenom, 40), tel = telephone(b.tel), offres = b.offres === true ? 1 : 0, t = Date.now();
+    if (prenom.length < 2) refuser(400, 'Entrez votre prénom.', 'prenom');
+    const deja = db.prepare('SELECT * FROM clients WHERE tel=?').get(tel);
+    let id;
+    if (deja) {
+      id = deja.id;
+      // Un numéro non vérifié peut accepter les offres, jamais retirer l'accord d'un autre.
+      if (offres && !deja.offres) db.prepare('UPDATE clients SET offres=1, offres_le=? WHERE id=?').run(t, id);
+    } else id = Number(db.prepare('INSERT INTO clients(token,prenom,tel,offres,offres_le,cree) VALUES(?,?,?,?,?,?)').run(jeton(), prenom, tel, offres, offres ? t : null, t).lastInsertRowid);
+    const j = jeton();
+    db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(j, id, prenom, t);
+    diffuser(null);
+    return { jeton: j, prenom, tel };
+  },
+
+  async 'POST /api/devis'(req) {
+    limiter(req, 'devis', 400, 6e4);
+    const d = await devis(position(await corps(req)));
+    return { restaurant: d.restaurant, servi: d.servi, frais: d.frais, distance: d.trajet.distance, trajet: d.trajet.points, minutes: Math.ceil(d.trajet.duree / 60) + PREPARATION_MIN };
+  },
+
+  async 'POST /api/commandes'(req) {
+    limiter(req, 'commande', 300, 6e5);
+    const b = await corps(req);
+    if (!ouvert()) refuser(409, 'Les commandes sont en pause. Réessayez dans quelques minutes.');
+    const cle = texte(b.cle, 64); if (cle.length < 16) refuser(400, 'Demande incomplète.');
+    const s = db.prepare('SELECT s.prenom, c.id, c.tel FROM sessions s JOIN clients c ON c.id=s.client_id WHERE s.jeton=?').get(texte(b.jeton, 64));
+    if (!s) refuser(401, 'Inscrivez-vous pour commander.', 'optin');
+    limiter(req, 'commande-compte', 15, 6e5, s.id);
+    const deja = db.prepare('SELECT token, client_id FROM commandes WHERE cle=?').get(cle);
+    if (deja) return deja.client_id === s.id ? { token: deja.token } : refuser(409, 'Demande déjà utilisée.');
+    const c = carte();
+    const lignes = verifierLignes(b.lignes, c);
+    const pos = position(b), repere = texte(b.repere, 200);
+    if (repere.length < 4) refuser(400, 'Donnez un repère au livreur : immeuble, pharmacie, portail…', 'repere');
+    if (!PAIEMENTS.includes(b.paiement)) refuser(400, 'Choisissez un moyen de paiement.', 'paiement');
+    const d = await devis(pos);
+    if (!d.servi) refuser(409, 'Cette adresse est hors de notre zone de livraison.', 'lieu');
+    const sousTotal = lignes.reduce((t, l) => t + l.prix * l.qte, 0), total = sousTotal + d.frais;
+    const monnaie = monnaieValide(b, total);
+    const token = jeton(), t = Date.now();
+    try {
+      db.prepare('INSERT INTO commandes(token,cle,client_id,prenom,tel,statut,lignes,sous_total,frais,total,paiement,monnaie,lat,lng,repere,note,restaurant_id,trajet,distance,duree,code,histo,cree) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(token, cle, s.id, s.prenom, s.tel, 'nouvelle', JSON.stringify(lignes), sousTotal, d.frais, total, b.paiement, monnaie, pos.lat, pos.lng, repere, texte(b.note, 200), d.restaurant.id, JSON.stringify(d.trajet.points), d.trajet.distance, d.trajet.duree, chiffres(4), JSON.stringify([{ statut: 'nouvelle', le: t }]), t);
+    } catch (e) {
+      const double = db.prepare('SELECT token FROM commandes WHERE cle=? AND client_id=?').get(cle, s.id);
+      if (double) return double;
+      throw e;
+    }
+    diffuser(null);
+    return { token };
+  },
+
+  'GET /api/commandes/:token': (req, res, [t]) => vueClient(parToken(t)),
+  'GET /api/commandes/:token/flux'(req, res, [t]) {
+    fluxClient(req, res, t, vueClient(parToken(t)));
+  },
+  'POST /api/commandes/:token/annuler'(req, res, [t]) {
+    const c = parToken(t);
+    if (c.statut !== 'nouvelle') refuser(409, 'La cuisine a déjà commencé. Appelez le restaurant pour annuler.');
+    return vueClient(etape(c, 'annulee'));
+  },
+  'POST /api/commandes/:token/stop-offres'(req, res, [t]) {
+    const c = parToken(t);
+    db.prepare('UPDATE clients SET offres=0, offres_le=? WHERE id=?').run(Date.now(), c.client_id);
+    diffuser(c); return { ok: true };
+  },
+
+  'GET /api/reservations/creneaux'(req) {
+    limiter(req, 'creneaux', 600, 6e4);
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (!resto(q.get('restaurant'))) refuser(400, 'Choisissez un restaurant.', 'restaurant');
+    return { creneaux: creneaux(q.get('restaurant'), q.get('date') || '') };
+  },
+  async 'POST /api/reservations'(req) {
+    limiter(req, 'reservation', 300, 6e5);
+    const b = await corps(req), t = Date.now();
+    // Tout ce qui suit est synchrone : deux demandes simultanées ne peuvent pas prendre la même place.
+    const cle = texte(b.cle, 64); if (cle.length < 16) refuser(400, 'Demande incomplète.');
+    const s = db.prepare('SELECT s.prenom, c.id, c.tel FROM sessions s JOIN clients c ON c.id=s.client_id WHERE s.jeton=?').get(texte(b.jeton, 64));
+    if (!s) refuser(401, 'Créez votre compte pour réserver.', 'optin');
+    limiter(req, 'reservation-compte', 20, 6e5, s.id);
+    const deja = db.prepare('SELECT token, client_id FROM reservations WHERE cle=?').get(cle);
+    if (deja) return deja.client_id === s.id ? { token: deja.token } : refuser(409, 'Demande déjà utilisée.');
+    const { r, n, choisies } = verifierReservation(b, (id) => creneaux(id, texte(b.date, 10), t), formules());
+    if (db.prepare("SELECT COUNT(*) n FROM reservations WHERE client_id=? AND statut='confirmee' AND debut>?").get(s.id, t).n >= SUR_PLACE.parNumero) refuser(409, `Ce numéro a déjà ${SUR_PLACE.parNumero} réservations à venir. Annulez-en une pour continuer.`);
+    const token = jeton();
+    db.prepare('INSERT INTO reservations(token,cle,client_id,prenom,tel,statut,restaurant_id,debut,personnes,formules,total,placement,note,code,cree) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(token, cle, s.id, s.prenom, s.tel, 'confirmee', r.id, instant(b.date, b.heure), n, JSON.stringify(choisies), choisies.reduce((x, y) => x + y.prix * y.qte, 0), b.placement, texte(b.note, 200), chiffres(4), t);
+    diffuser(null);
+    return { token };
+  },
+  'GET /api/reservations/:token': (req, res, [t]) => vueTableClient(tableParToken(t)),
+  'GET /api/reservations/:token/flux'(req, res, [t]) { fluxClient(req, res, t, vueTableClient(tableParToken(t))); },
+  'POST /api/reservations/:token/annuler'(req, res, [t]) {
+    const r = tableParToken(t);
+    if (r.statut !== 'confirmee' || r.debut < Date.now()) refuser(409, 'Cette réservation ne peut plus être annulée ici. Voyez avec le restaurant.');
+    return vueTableClient(etapeTable(r, 'annulee'));
+  },
+  async 'POST /api/equipe/reservations/:id/etape'(req, res, [id]) {
+    equipe(req, 'cuisine'); const { vers } = await corps(req);
+    const r = db.prepare('SELECT * FROM reservations WHERE id=?').get(Number(id)) || refuser(404, 'Réservation introuvable.');
+    const permis = ETAPES_TABLE[r.statut] || [];
+    if (!permis.includes(vers)) refuser(409, 'Cette réservation a déjà changé d’état.');
+    return vueTableEquipe(etapeTable(r, vers));
+  },
+
+  async 'POST /api/equipe/connexion'(req, res) {
+    limiter(req, 'connexion', 8, 3e5);
+    const code = texte((await corps(req)).code, 20).replace(/\s/g, '');
+    const a = verifierCode(code);
+    if (!a) refuser(401, 'Code incorrect. Demandez-le au responsable.', 'code');
+    seaux.delete(`connexion:${adresse(req)}`);
+    const j = jeton();
+    db.prepare('DELETE FROM equipe WHERE expire<?').run(Date.now());
+    db.prepare('INSERT INTO equipe VALUES(?,?,?,?)').run(j, a.role, a.livreur_id, Date.now() + 14 * 3600e3);
+    res.setHeader('Set-Cookie', `equipe_${a.role}=${j}; HttpOnly; SameSite=Strict; Path=/; Max-Age=50400${process.env.HTTPS === '1' ? '; Secure' : ''}`);
+    return { role: a.role };
+  },
+  'POST /api/equipe/deconnexion'(req, res) {
+    const s = equipe(req);
+    db.prepare('DELETE FROM equipe WHERE jeton=?').run(s.jeton);
+    if (s.livreur_id) db.prepare('UPDATE livreurs SET actif=0 WHERE id=?').run(s.livreur_id);
+    res.setHeader('Set-Cookie', `equipe_${s.role}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    diffuser(null); return { ok: true };
+  },
+  'GET /api/equipe/etat': (req) => etatEquipe(equipe(req)),
+  'GET /api/equipe/flux'(req, res) {
+    const session = equipe(req), f = { res, session };
+    ouvrirFlux(req, res, () => fluxEquipe.add(f), () => fluxEquipe.delete(f), etatEquipe(session));
+  },
+  async 'POST /api/equipe/commandes/:id/etape'(req, res, [id]) {
+    const s = equipe(req), b = await corps(req);
+    const c = db.prepare('SELECT * FROM commandes WHERE id=?').get(Number(id)) || refuser(404, 'Commande introuvable.');
+    const vers = b.vers;
+    if (s.role === 'cuisine') {
+      const permis = ETAPES_CUISINE[c.statut] || [];
+      if (!permis.includes(vers)) refuser(409, 'Cette commande a déjà changé d’étape.');
+      return vueEquipe(etape(c, vers));
+    }
+    if (vers === 'accepter') {
+      const r = db.prepare("UPDATE commandes SET livreur_id=? WHERE id=? AND livreur_id IS NULL AND statut IN ('cuisine','prete')").run(s.livreur_id, c.id);
+      if (!r.changes) refuser(409, 'Un autre livreur vient de prendre cette course.');
+      const n = db.prepare('SELECT * FROM commandes WHERE id=?').get(c.id); diffuser(n); return vueEquipe(n);
+    }
+    if (c.livreur_id !== s.livreur_id) refuser(403, 'Cette course n’est pas la vôtre.');
+    if (vers === 'route') { if (c.statut !== 'prete') refuser(409, 'La commande n’est pas encore prête.'); return vueEquipe(etape(c, 'route')); }
+    if (vers === 'livree') {
+      if (c.statut !== 'route') refuser(409, 'Récupérez d’abord la commande.');
+      if (c.essais >= 6) refuser(429, 'Trop d’essais. Appelez le restaurant.');
+      if (texte(b.code, 8) !== c.code) { db.prepare('UPDATE commandes SET essais=essais+1 WHERE id=?').run(c.id); refuser(400, 'Code incorrect. Demandez les 4 chiffres au client.', 'code'); }
+      return vueEquipe(etape(c, 'livree'));
+    }
+    refuser(400, 'Étape inconnue.');
+  },
+  async 'POST /api/livreur/position'(req) {
+    const s = equipe(req, 'livreur'), p = position(await corps(req));
+    db.prepare('UPDATE livreurs SET lat=?,lng=?,vu=? WHERE id=?').run(p.lat, p.lng, Date.now(), s.livreur_id);
+    for (const c of db.prepare("SELECT * FROM commandes WHERE livreur_id=? AND statut='route'").all(s.livreur_id))
+      for (const r of fluxClients.get(c.token) || []) envoyer(r, vueClient(c));
+    for (const f of fluxEquipe) if (f.session.role === 'cuisine') envoyer(f.res, etatEquipe(f.session));
+    return { ok: true };
+  },
+  async 'POST /api/livreur/service'(req) {
+    const s = equipe(req, 'livreur');
+    db.prepare('UPDATE livreurs SET actif=? WHERE id=?').run((await corps(req)).actif ? 1 : 0, s.livreur_id);
+    diffuser(null); return { ok: true };
+  },
+  async 'POST /api/equipe/ouvert'(req) { equipe(req, 'cuisine'); regler('ouvert', (await corps(req)).ouvert ? 1 : 0); diffuser(null); return { ok: true }; },
+  async 'POST /api/equipe/carte/:id'(req, res, [id]) {
+    equipe(req, 'cuisine');
+    const p = PLATS.find((x) => x.id === id) || refuser(404, 'Plat introuvable.'), b = await corps(req);
+    const a = db.prepare('SELECT * FROM carte WHERE plat_id=?').get(id), prix = a ? JSON.parse(a.prix) : {};
+    for (const c of p.choix) if (b.prix && c.id in b.prix) {
+      const n = Number(b.prix[c.id]);
+      if (!Number.isInteger(n) || n < 100 || n > 200000) refuser(400, 'Entrez un prix entre 100 et 200 000 FCFA.', 'prix');
+      prix[c.id] = n;
+    }
+    const dispo = typeof b.dispo === 'boolean' ? Number(b.dispo) : a?.dispo ?? 1;
+    db.prepare('INSERT INTO carte VALUES(?,?,?) ON CONFLICT(plat_id) DO UPDATE SET prix=excluded.prix, dispo=excluded.dispo').run(id, JSON.stringify(prix), dispo);
+    return { plats: carte() };
+  },
+  'GET /api/equipe/inscrits.csv'(req, res) {
+    equipe(req, 'cuisine');
+    const q = (v) => `"${String(v).replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""')}"`;
+    const l = db.prepare('SELECT * FROM clients WHERE offres=1 ORDER BY offres_le DESC').all();
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inscrits-offres.csv"', 'Cache-Control': 'no-store' });
+    res.end('\ufeff' + ['Prénom;Téléphone;Accord donné le', ...l.map((c) => [q(c.prenom), q(`225 ${c.tel}`), q(new Date(c.offres_le).toISOString())].join(';'))].join('\r\n'));
+  },
+};
+const table = Object.entries(routes).map(([k, f]) => {
+  const [m, p] = k.split(' ');
+  return { m, f, re: new RegExp('^' + p.replace(/:\w+/g, '([\\w-]+)').replace('.csv', '\\.csv') + '$') };
+});
+
+// ---------- Fichiers ----------
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+async function fichier(req, res, chemin) {
+  const racine = join(process.cwd(), 'dist');
+  let f = normalize(join(racine, decodeURIComponent(chemin)));
+  if (f !== racine && !f.startsWith(racine + sep)) f = racine;
+  if (!(await stat(f).catch(() => null))?.isFile()) { if (extname(chemin)) { res.writeHead(404).end(); return; } f = join(racine, 'index.html'); }
+  const data = await readFile(f).catch(() => null);
+  if (!data) { res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Lancez d’abord : npm run build'); return; }
+  res.writeHead(200, { 'Content-Type': types[extname(f)] || 'application/octet-stream', 'Cache-Control': chemin.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' }).end(data);
+}
+
+const serveur = http.createServer();
+const vite = DEV ? await (await import('vite')).createServer({ server: { middlewareMode: true, hmr: { server: serveur } }, appType: 'spa' }) : null;
+
+serveur.on('request', async (req, res) => {
+  const { pathname } = new URL(req.url, 'http://x');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  try {
+    if (!pathname.startsWith('/api/')) return vite ? vite.middlewares(req, res) : await fichier(req, res, pathname);
+    for (const r of table) {
+      const m = r.m === req.method && r.re.exec(pathname);
+      if (!m) continue;
+      const out = await r.f(req, res, m.slice(1));
+      if (!res.headersSent) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(out)); }
+      return;
+    }
+    refuser(404, 'Page introuvable.');
+  } catch (e) {
+    if (!(e instanceof Refus)) console.error(e);
+    if (res.headersSent) return res.end();
+    res.writeHead(e.code >= 400 && e.code < 600 ? e.code : 500, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ erreur: e instanceof Refus ? e.message : 'Une erreur est survenue. Réessayez.', champ: e.champ }));
+  }
+});
+serveur.listen(PORT, HOST, () => {
+  console.log(`KFC Abidjan : http://localhost:${PORT}${DEMO ? '  (mode démo)' : ''}`);
+  if (fichierCodes) console.log(`Codes de l'équipe : ${fichierCodes}`);
+});
