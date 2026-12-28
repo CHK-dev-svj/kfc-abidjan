@@ -34,7 +34,7 @@ services:
         generateValue: true
       - key: ACCES_TEST # facultatif : un mot de passe ferme tout le site au lieu d'afficher le bandeau
         sync: false
-      - key: CODE_CUISINE # 8 chiffres
+      - key: CODE_GERANT # 8 chiffres : réservations, prix, audience
         sync: false
       - key: CODE_L1 # 8 chiffres, livreur 1
         sync: false

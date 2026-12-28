@@ -95,7 +95,7 @@ export default function Commande({ plats, ouvert, fermer }) {
             <h2 ref={tete} tabIndex={-1}>Vous payez à la livraison</h2>
             <fieldset class="moyens"><legend class="cache">Moyen de paiement</legend>{PAIEMENTS.map(([id, n]) => <label key={id}><input type="radio" name="paie" checked={paie === id} onChange={() => setPaie(id)} /><span>{n}</span></label>)}</fieldset>
             {paie === 'especes' && <fieldset class="billets"><legend>Prévoir la monnaie sur</legend>{[null, ...billets].map((b) => <label key={b}><input type="radio" name="monnaie" checked={monnaie === b} onChange={() => setMonnaie(b)} /><span>{b ? prix(b) : 'J’ai l’appoint'}</span></label>)}</fieldset>}
-            <label for="note">Un mot pour la cuisine (facultatif)</label>
+            <label for="note">Une précision sur vos plats (facultatif)</label>
             <input id="note" value={note} maxLength={200} onInput={(x) => setNote(x.currentTarget.value)} />
           </div>
           <div class="ticket-fin">

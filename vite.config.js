@@ -27,7 +27,7 @@ function pages({ site, demo, dossier }) {
       if (!construit) return;
       const modele = readFileSync(`${dossier}/index.html`, 'utf8'), ecrire = (f, t) => { mkdirSync(dirname(`${dossier}/${f}`), { recursive: true }); writeFileSync(`${dossier}/${f}`, t); };
       for (const c of Object.keys(ENTETES)) ecrire(c === '/' ? 'index.html' : `${c.slice(1)}.html`, remplir(modele, c));
-      ecrire('robots.txt', `User-agent: *\n${demo ? 'Allow: /' : 'Disallow: /api/\nDisallow: /cuisine\nDisallow: /livreur\nDisallow: /suivi/\nDisallow: /table/'}\n${site ? `\nSitemap: ${site}sitemap.xml\n` : ''}`);
+      ecrire('robots.txt', `User-agent: *\n${demo ? 'Allow: /' : 'Disallow: /api/\nDisallow: /gerant\nDisallow: /livreur\nDisallow: /suivi/\nDisallow: /table/'}\n${site ? `\nSitemap: ${site}sitemap.xml\n` : ''}`);
       if (site) ecrire('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${Object.keys(ENTETES).filter((c) => !entete(c).prive).map((c) => `  <url><loc>${site}${c.slice(1)}</loc><lastmod>${new Date().toISOString().slice(0, 10)}</lastmod></url>`).join('\n')}\n</urlset>\n`);
       else console.warn('SITE_URL absent : pas de sitemap ni d’adresse absolue pour les aperçus. Exemple : SITE_URL=https://mon-site.ci/');
       if (demo) ecrire('.nojekyll', '');

@@ -4,7 +4,7 @@ import { nomPlacement, compoTexte } from '../lib/catalogues.js';
 import { Maintenir } from '../lib/gestes.jsx';
 
 const ETATS = { arrivee: 'Arrivés', absente: 'Absents', annulee: 'Annulée' };
-export default function TablesCuisine({ tables, dire }) {
+export default function Reservations({ tables, dire }) {
   const [resto, setResto] = useState(''), noms = [...new Map(tables.map((t) => [t.restaurant.id, t.restaurant.nom]))];
   const l = tables.filter((t) => !resto || t.restaurant.id === resto), jours = [...new Set(l.map((t) => jourLong(t.debut)))];
   const pousser = (t, vers) => api(`equipe/reservations/${t.id}/etape`, { vers }).then(() => dire('')).catch((e) => dire(e.message));

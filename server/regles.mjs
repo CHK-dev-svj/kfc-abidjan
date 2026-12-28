@@ -1,6 +1,6 @@
 // Règles communes au serveur et à la version de démonstration : aucun accès au disque ni au réseau ici.
 import { PLATS, RESTAURANTS, PREPARATION_MIN, FORMULES, PLACEMENTS, SUR_PLACE } from './config.mjs';
-import { reste } from './geo.mjs';
+import { reste, metres } from './geo.mjs';
 import { ENTETES } from '../src/lib/entetes.js';
 
 export class Refus extends Error { constructor(code, msg, champ) { super(msg); this.code = code; this.champ = champ; } }
@@ -44,7 +44,13 @@ export const calculerFormules = (plats) => FORMULES.map((f) => {
 });
 
 // ---------- Commandes ----------
-export const ETAPES_CUISINE = { nouvelle: ['cuisine', 'annulee'], cuisine: ['prete', 'annulee'], prete: ['annulee'] };
+// nouvelle (on cherche un livreur) > prise (il va au restaurant) > route (il vient) > livree. Ou annulee.
+export const EN_COURS = ['prise', 'route'];
+export function messageValide(v) {
+  const t = sansLien(v, 300, 'message');
+  if (!t) refuser(400, 'Écrivez un message.', 'message');
+  return t;
+}
 export function verifierLignes(lignes, plats) {
   if (!Array.isArray(lignes) || !lignes.length || lignes.length > 40) refuser(400, 'Votre panier est vide.');
   return lignes.map((l) => {
@@ -56,17 +62,16 @@ export function verifierLignes(lignes, plats) {
 }
 export const monnaieValide = (b, total) => { const m = Number(b.monnaie); return b.paiement === 'especes' && Number.isInteger(m) && m >= total && m <= 1e6 ? m : null; };
 export function vueCommande(c, l) {
-  const enRoute = c.statut === 'route' && l?.lat != null;
-  const restant = enRoute ? reste(c.trajet, l) : c.distance;
-  let minutes = Math.ceil(restant / (c.distance / c.duree) / 60);
-  if (['nouvelle', 'cuisine'].includes(c.statut)) minutes += Math.max(3, Math.ceil(PREPARATION_MIN - (Date.now() - c.cree) / 60000));
-  if (c.statut === 'prete') minutes += 3;
-  if (['livree', 'annulee'].includes(c.statut)) minutes = 0;
+  const r = resto(c.restaurant_id), suivi = EN_COURS.includes(c.statut) && l?.lat != null, vitesse = c.distance / c.duree;
+  const restant = suivi && c.statut === 'route' ? reste(c.trajet, l) : c.distance;
+  // Temps estimé : le trajet restant, plus ce qui prend le plus de temps avant le départ (préparation ou venue du livreur).
+  const route = restant / vitesse / 60, prepa = Math.max(0, PREPARATION_MIN - (Date.now() - c.cree) / 60000);
+  const avant = { nouvelle: Math.max(5, prepa), prise: Math.max(prepa, suivi ? metres(l, r) * 1.4 / vitesse / 60 + 2 : 5) }[c.statut] || 0;
   return {
     id: c.id, statut: c.statut, lignes: c.lignes, sousTotal: c.sous_total, frais: c.frais, total: c.total,
     paiement: c.paiement, monnaie: c.monnaie, lat: c.lat, lng: c.lng, repere: c.repere, note: c.note,
-    restaurant: resto(c.restaurant_id), trajet: c.trajet, distance: c.distance, restant, minutes, histo: c.histo, cree: c.cree,
-    livreur: l ? { id: l.id, nom: l.nom, tel: l.tel, ...(c.statut === 'route' ? { lat: l.lat, lng: l.lng, vu: l.vu } : {}) } : null,
+    restaurant: r, trajet: c.trajet, distance: c.distance, restant, minutes: ['livree', 'annulee'].includes(c.statut) ? 0 : Math.max(1, Math.ceil(route + avant)), histo: c.histo, cree: c.cree,
+    livreur: l ? { id: l.id, nom: l.nom, tel: l.tel, ...(suivi ? { lat: l.lat, lng: l.lng, vu: l.vu } : {}) } : null,
   };
 }
 

@@ -11,5 +11,5 @@ export default function BandeauTest() {
     return () => { o.disconnect(); h.classList.remove('en-test'); };
   }, [c]);
   if (!c) return null;
-  return <p class="bandeau-test" ref={b} role="note"><b>Site en test</b> {c.testeur ? 'Ce téléphone peut commander pour essayer.' : 'Aucune commande n’est préparée.'}</p>;
+  return <p class="bandeau-test" ref={b} role="note"><b>Site en test</b> {c.testeur ? 'Ce téléphone peut commander.' : 'Aucune commande n’est préparée.'}</p>;
 }

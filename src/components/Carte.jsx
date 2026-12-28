@@ -51,10 +51,10 @@ const pin = (type, texte) => {
  * points : [{ id, type, lat, lng, texte }] ; trajet : [[lng, lat]]
  * surDeplace(centre) : active le mode « placer mon repère » (la carte bouge sous un repère fixe)
  */
-export default function Carte({ palette = 'nuit', points = [], trajet, surDeplace, viser, marge = 60, suivre, libelle = 'Carte', class: cl = '' }) {
+export default function Carte({ palette = 'nuit', points = [], trajet, surDeplace, viser, marge = 60, suivre, decoupe = true, libelle = 'Carte', class: cl = '' }) {
   const boite = useRef(), carte = useRef(), pins = useRef(new Map()), [pret, setPret] = useState(false), [panne, setPanne] = useState(false);
   const rappel = useRef(surDeplace); rappel.current = surDeplace;
-  const manuel = useRef(false);
+  const manuel = useRef(false), [libreVu, setLibreVu] = useState(false), [tour, setTour] = useState(0), libre = (v) => { manuel.current = v; setLibreVu(v); };
   // Recadre quand l'écran change de format (rotation du téléphone).
   const [large, setLarge] = useState(() => innerWidth > innerHeight);
   useEffect(() => { const f = () => setLarge(innerWidth > innerHeight); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
@@ -75,7 +75,7 @@ export default function Carte({ palette = 'nuit', points = [], trajet, surDeplac
       setPret(true);
     });
     m.on('error', (e) => { if (!m.isStyleLoaded()) console.warn('Carte', e.error?.message); });
-    m.on('dragstart', () => { manuel.current = true; });
+    m.on('dragstart', () => libre(true));
     m.on('moveend', (e) => { if (rappel.current && !e.initial) { const c = m.getCenter(); rappel.current({ lat: c.lat, lng: c.lng }, !!e.originalEvent); } });
     return () => { m.remove(); setPret(false); carte.current = null; pins.current.clear(); };
   }, []);
@@ -103,28 +103,29 @@ export default function Carte({ palette = 'nuit', points = [], trajet, surDeplac
   useEffect(() => {
     const m = carte.current; if (!m || !pret) return;
     let apres = trajet || [], avant = [];
-    if (l && trajet?.length > 1) {
+    if (l && decoupe && trajet?.length > 1) {
       let k = 0, d = Infinity; trajet.forEach((q, j) => { const e = (q[0] - l.lng) ** 2 + (q[1] - l.lat) ** 2; if (e < d) { d = e; k = j; } });
       apres = [[l.lng, l.lat], ...trajet.slice(k + 1)]; avant = [...trajet.slice(0, k + 1), [l.lng, l.lat]];
     }
     const f = (c) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: c.length > 1 ? c : [] } });
     m.getSource('trajet')?.setData(f(apres)); m.getSource('passe')?.setData(f(avant));
-  }, [pret, trajet, l?.lat, l?.lng]);
+  }, [pret, trajet, decoupe, l?.lat, l?.lng]);
 
   // Cadrage : tout le trajet, sauf si l'utilisateur a pris la main.
   const cle = trajet?.length ? `${trajet[0]}|${trajet.at(-1)}` : '';
   useEffect(() => {
     const m = carte.current; if (!m || surDeplace) return;
-    const pts = trajet?.length ? trajet : points.filter((p) => p.lat != null).map((p) => [p.lng, p.lat]); if (pts.length < 2) return;
+    const pts = trajet?.length ? (l && !decoupe ? [...trajet, [l.lng, l.lat]] : trajet) : points.filter((p) => p.lat != null).map((p) => [p.lng, p.lat]); if (pts.length < 2) return;
     const b = new ml.LngLatBounds(pts[0], pts[0]); pts.forEach((q) => b.extend(q));
-    m.fitBounds(b, { padding: marge, maxZoom: 16, duration: pret && !calme() ? 900 : 0 }); manuel.current = false;
-  }, [cle, pret, trajet ? 0 : points.length, large]);
+    m.fitBounds(b, { padding: marge, maxZoom: 16, duration: pret && !calme() ? 900 : 0 }); libre(false);
+  }, [cle, pret, trajet ? 0 : points.length, large, !!l && !decoupe, tour]);
   useEffect(() => { if (suivre && l && pret && !manuel.current) carte.current.easeTo({ center: [l.lng, l.lat], zoom: Math.max(15, carte.current.getZoom()), duration: 1000, padding: marge }); }, [suivre, l?.lat, l?.lng, pret]);
 
   return (
     <div class={`carte ${cl}`} role="region" aria-label={libelle}>
       <div ref={boite} class="carte-toile" />
       {surDeplace && <div class="viseur" aria-hidden="true"><svg width="44" height="44" viewBox="0 0 256 256" fill="currentColor" dangerouslySetInnerHTML={{ __html: trace('map-pin') }} /><i /></div>}
+      {libreVu && l && !surDeplace && <button type="button" class="recentrer" onClick={() => setTour((x) => x + 1)}>Revenir au livreur</button>}
       {panne && <p class="carte-panne">La carte ne peut pas s’afficher sur cet appareil. Choisissez votre quartier et donnez un repère précis.</p>}
     </div>
   );

@@ -6,7 +6,7 @@ import { db, jeton, chiffres, verifierCode, fichierCodes, reglage, regler, purge
 import { estConnue } from '../src/lib/entetes.js';
 import { PLATS, RESTAURANTS, FRAIS, PAIEMENTS, PREPARATION_MIN, SUR_PLACE } from './config.mjs';
 import { devis } from './geo.mjs';
-import { Refus, refuser, resto, texte, position, telephone, instant, appliquerCarte, calculerFormules, calculerCreneaux, vueCommande, vueReservation, verifierLignes, verifierReservation, monnaieValide, ETAPES_CUISINE, ETAPES_TABLE, prenomValide, sansLien, mesureValide } from './regles.mjs';
+import { Refus, refuser, resto, texte, position, telephone, instant, appliquerCarte, calculerFormules, calculerCreneaux, vueCommande, vueReservation, verifierLignes, verifierReservation, monnaieValide, EN_COURS, messageValide, ETAPES_TABLE, prenomValide, sansLien, mesureValide } from './regles.mjs';
 
 const DEV = process.argv.includes('--dev');
 const DEMO = DEV || process.env.DEMO === '1';
@@ -90,8 +90,9 @@ const livreur = (id) => (id ? db.prepare('SELECT id,nom,tel,actif,lat,lng,vu FRO
 function vueBase(c) {
   return vueCommande({ ...c, lignes: JSON.parse(c.lignes), trajet: JSON.parse(c.trajet), histo: JSON.parse(c.histo) }, livreur(c.livreur_id));
 }
+const messages = (id) => db.prepare('SELECT id, de, texte, le FROM messages WHERE commande_id=? ORDER BY id DESC LIMIT 80').all(id).reverse();
 const vueClient = (c) => ({
-  ...vueBase(c), prenom: c.prenom, code: c.code,
+  ...vueBase(c), prenom: c.prenom, code: c.code, messages: messages(c.id),
   offres: !!db.prepare('SELECT offres FROM clients WHERE id=?').get(c.client_id)?.offres,
 });
 const vueEquipe = (c) => ({ ...vueBase(c), prenom: c.prenom, tel: c.tel }); // jamais le code de remise
@@ -100,21 +101,17 @@ const vueTable = (r) => vueReservation({ ...r, formules: JSON.parse(r.formules) 
 const vueTableClient = (r) => ({ ...vueTable(r), code: r.code });
 const vueTableEquipe = (r) => ({ ...vueTable(r), code: r.code, tel: r.tel });
 
+// Un livreur voit les courses libres, puis la sienne. Le nom, le numéro et la discussion n'apparaissent qu'une fois la course prise.
 function commandesPour(s) {
-  const depuis = Date.now() - 24 * 3600e3;
-  const q = s.role === 'cuisine'
-    ? db.prepare('SELECT * FROM commandes WHERE cree>? ORDER BY cree DESC LIMIT 200').all(depuis)
-    : db.prepare("SELECT * FROM commandes WHERE cree>? AND statut IN ('cuisine','prete','route') AND (livreur_id IS NULL OR livreur_id=?) ORDER BY cree LIMIT 60").all(depuis, s.livreur_id);
-  return q.map((c) => {
-    const v = vueEquipe(c);
-    // Tant qu'il n'a pas accepté, le livreur ne voit ni nom ni numéro du client.
-    if (s.role === 'livreur' && c.livreur_id !== s.livreur_id) { delete v.prenom; delete v.tel; }
-    return v;
+  if (s.role !== 'livreur') return [];
+  return db.prepare("SELECT * FROM commandes WHERE cree>? AND (statut='nouvelle' OR (livreur_id=? AND statut IN ('prise','route'))) ORDER BY cree LIMIT 60").all(Date.now() - 24 * 3600e3, s.livreur_id).map((c) => {
+    if (c.livreur_id === s.livreur_id) return { ...vueEquipe(c), messages: messages(c.id) };
+    const { repere, note, lat, lng, trajet, ...v } = vueBase(c); return v;
   });
 }
 const etatEquipe = (s) => ({
-  commandes: commandesPour(s), ouvert: ouvert(), role: s.role, demo: DEMO, moi: livreur(s.livreur_id), ...(TEST && s.role === 'cuisine' ? { invitation: `/?test=${INVITATION}` } : {}),
-  ...(s.role === 'cuisine' ? { livreurs: db.prepare('SELECT id,nom,actif,lat,lng,vu FROM livreurs').all(), inscrits: db.prepare('SELECT COUNT(*) n, SUM(offres) o FROM clients').get(), tables: db.prepare('SELECT * FROM reservations WHERE debut>? ORDER BY debut LIMIT 400').all(Date.now() - 12 * 3600e3).map(vueTableEquipe) } : {}),
+  commandes: commandesPour(s), ouvert: ouvert(), role: s.role, demo: DEMO, moi: livreur(s.livreur_id), ...(TEST ? { invitation: `/?test=${INVITATION}` } : {}),
+  ...(s.role === 'gerant' ? { livreurs: db.prepare('SELECT id,nom,actif,lat,lng,vu FROM livreurs').all(), inscrits: db.prepare('SELECT COUNT(*) n, SUM(offres) o FROM clients').get(), tables: db.prepare('SELECT * FROM reservations WHERE debut>? ORDER BY debut LIMIT 400').all(Date.now() - 12 * 3600e3).map(vueTableEquipe) } : {}),
 });
 
 // ---------- Temps réel (SSE) ----------
@@ -124,7 +121,7 @@ function diffuser(commande) {
   if (commande) for (const r of fluxClients.get(commande.token) || []) envoyer(r, vueClient(commande));
   for (const f of fluxEquipe) envoyer(f.res, etatEquipe(f.session));
 }
-function diffuserTable(r) { for (const f of fluxClients.get(r.token) || []) envoyer(f, vueTableClient(r)); for (const f of fluxEquipe) if (f.session.role === 'cuisine') envoyer(f.res, etatEquipe(f.session)); }
+function diffuserTable(r) { for (const f of fluxClients.get(r.token) || []) envoyer(f, vueTableClient(r)); for (const f of fluxEquipe) if (f.session.role === 'gerant') envoyer(f.res, etatEquipe(f.session)); }
 function fluxClient(req, res, t, premier) {
   if (!fluxClients.has(t)) fluxClients.set(t, new Set());
   const s = fluxClients.get(t);
@@ -145,8 +142,8 @@ async function corps(req) {
   refuser(400, 'Demande illisible.');
 }
 function equipe(req, role) {
-  // Un cookie par rôle : cuisine et livreur peuvent être ouverts sur le même appareil.
-  const r = role || (new URL(req.url, 'http://x').searchParams.get('r') === 'livreur' ? 'livreur' : 'cuisine');
+  // Un cookie par rôle : gérant et livreur peuvent être ouverts sur le même appareil.
+  const r = role || (new URL(req.url, 'http://x').searchParams.get('r') === 'livreur' ? 'livreur' : 'gerant');
   const j = new RegExp(`(?:^|;\\s*)equipe_${r}=([\\w-]+)`).exec(req.headers.cookie || '')?.[1];
   const s = j && db.prepare('SELECT * FROM equipe WHERE jeton=? AND expire>?').get(j, Date.now());
   if (!s) refuser(401, 'Connectez-vous.');
@@ -159,9 +156,15 @@ function etapeTable(r, statut) {
   db.prepare('UPDATE reservations SET statut=? WHERE id=?').run(statut, r.id);
   const n = { ...r, statut }; diffuserTable(n); return n;
 }
+function ecrire(c, de, v) {
+  if (!EN_COURS.includes(c.statut)) refuser(409, 'La discussion est ouverte pendant la livraison seulement.', 'message');
+  limiter(null, 'message', 30, 3e5, `${c.id}-${de}`);
+  db.prepare('INSERT INTO messages(commande_id,de,texte,le) VALUES(?,?,?,?)').run(c.id, de, messageValide(v), Date.now());
+  diffuser(c);
+}
 function etape(c, statut, plus = {}) {
   const histo = JSON.parse(c.histo); histo.push({ statut, le: Date.now() });
-  db.prepare('UPDATE commandes SET statut=?, histo=?, livreur_id=? WHERE id=?').run(statut, JSON.stringify(histo), plus.livreur ?? c.livreur_id, c.id);
+  db.prepare('UPDATE commandes SET statut=?, histo=?, livreur_id=? WHERE id=?').run(statut, JSON.stringify(histo), 'livreur' in plus ? plus.livreur : c.livreur_id, c.id);
   const n = db.prepare('SELECT * FROM commandes WHERE id=?').get(c.id);
   diffuser(n); return n;
 }
@@ -175,7 +178,7 @@ const routes = {
     limiter(req, 'mesure', 3000, 6e5); const { nom } = await corps(req); if (!mesureValide(nom)) refuser(400, 'Mesure inconnue.');
     db.prepare('INSERT INTO mesures VALUES(?,?,1) ON CONFLICT(jour,nom) DO UPDATE SET n=n+1').run(new Date().toISOString().slice(0, 10), nom); return { ok: true };
   },
-  'GET /api/equipe/audience'(req) { equipe(req, 'cuisine'); return { lignes: db.prepare('SELECT * FROM mesures WHERE jour>=? ORDER BY jour').all(new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10)) }; },
+  'GET /api/equipe/audience'(req) { equipe(req, 'gerant'); return { lignes: db.prepare('SELECT * FROM mesures WHERE jour>=? ORDER BY jour').all(new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10)) }; },
 
   async 'POST /api/optin'(req) {
     exigerTesteur(req);
@@ -239,9 +242,10 @@ const routes = {
   },
   'POST /api/commandes/:token/annuler'(req, res, [t]) {
     const c = parToken(t);
-    if (c.statut !== 'nouvelle') refuser(409, 'La cuisine a déjà commencé. Appelez le restaurant pour annuler.');
+    if (c.statut !== 'nouvelle') refuser(409, 'Un livreur a déjà pris votre commande. Écrivez-lui.');
     return vueClient(etape(c, 'annulee'));
   },
+  async 'POST /api/commandes/:token/messages'(req, res, [t]) { const c = parToken(t); ecrire(c, 'client', (await corps(req)).texte); return { ok: true }; },
   'POST /api/commandes/:token/stop-offres'(req, res, [t]) {
     const c = parToken(t);
     db.prepare('UPDATE clients SET offres=0, offres_le=? WHERE id=?').run(Date.now(), c.client_id);
@@ -281,7 +285,7 @@ const routes = {
     return vueTableClient(etapeTable(r, 'annulee'));
   },
   async 'POST /api/equipe/reservations/:id/etape'(req, res, [id]) {
-    equipe(req, 'cuisine'); const { vers } = await corps(req);
+    equipe(req, 'gerant'); const { vers } = await corps(req);
     const r = db.prepare('SELECT * FROM reservations WHERE id=?').get(Number(id)) || refuser(404, 'Réservation introuvable.');
     const permis = ETAPES_TABLE[r.statut] || [];
     if (!permis.includes(vers)) refuser(409, 'Cette réservation a déjà changé d’état.');
@@ -313,21 +317,19 @@ const routes = {
     ouvrirFlux(req, res, () => fluxEquipe.add(f), () => fluxEquipe.delete(f), etatEquipe(session));
   },
   async 'POST /api/equipe/commandes/:id/etape'(req, res, [id]) {
-    const s = equipe(req), b = await corps(req);
+    const s = equipe(req, 'livreur'), b = await corps(req), vers = b.vers;
     const c = db.prepare('SELECT * FROM commandes WHERE id=?').get(Number(id)) || refuser(404, 'Commande introuvable.');
-    const vers = b.vers;
-    if (s.role === 'cuisine') {
-      const permis = ETAPES_CUISINE[c.statut] || [];
-      if (!permis.includes(vers)) refuser(409, 'Cette commande a déjà changé d’étape.');
-      return vueEquipe(etape(c, vers));
-    }
-    if (vers === 'accepter') {
-      const r = db.prepare("UPDATE commandes SET livreur_id=? WHERE id=? AND livreur_id IS NULL AND statut IN ('cuisine','prete')").run(s.livreur_id, c.id);
-      if (!r.changes) refuser(409, 'Un autre livreur vient de prendre cette course.');
-      const n = db.prepare('SELECT * FROM commandes WHERE id=?').get(c.id); diffuser(n); return vueEquipe(n);
+    if (vers === 'prise') {
+      if (db.prepare("SELECT 1 FROM commandes WHERE livreur_id=? AND statut IN ('prise','route')").get(s.livreur_id)) refuser(409, 'Terminez d’abord votre course.');
+      if (c.livreur_id || c.statut !== 'nouvelle') refuser(409, 'Un autre livreur vient de prendre cette course.');
+      return vueEquipe(etape(c, 'prise', { livreur: s.livreur_id }));
     }
     if (c.livreur_id !== s.livreur_id) refuser(403, 'Cette course n’est pas la vôtre.');
-    if (vers === 'route') { if (c.statut !== 'prete') refuser(409, 'La commande n’est pas encore prête.'); return vueEquipe(etape(c, 'route')); }
+    if (vers === 'rendre') {
+      if (c.statut !== 'prise') refuser(409, 'La commande est déjà avec vous : livrez-la.');
+      db.prepare('DELETE FROM messages WHERE commande_id=?').run(c.id); etape(c, 'nouvelle', { livreur: null }); return { ok: true };
+    }
+    if (vers === 'route') { if (c.statut !== 'prise') refuser(409, 'Cette commande a déjà changé d’étape.'); return vueEquipe(etape(c, 'route')); }
     if (vers === 'livree') {
       if (c.statut !== 'route') refuser(409, 'Récupérez d’abord la commande.');
       if (c.essais >= 6) refuser(429, 'Trop d’essais. Appelez le restaurant.');
@@ -336,12 +338,16 @@ const routes = {
     }
     refuser(400, 'Étape inconnue.');
   },
+  async 'POST /api/equipe/commandes/:id/messages'(req, res, [id]) {
+    const s = equipe(req, 'livreur'), c = db.prepare('SELECT * FROM commandes WHERE id=? AND livreur_id=?').get(Number(id), s.livreur_id) || refuser(403, 'Cette course n’est pas la vôtre.');
+    ecrire(c, 'livreur', (await corps(req)).texte); return { ok: true };
+  },
   async 'POST /api/livreur/position'(req) {
     const s = equipe(req, 'livreur'), p = position(await corps(req));
     db.prepare('UPDATE livreurs SET lat=?,lng=?,vu=? WHERE id=?').run(p.lat, p.lng, Date.now(), s.livreur_id);
-    for (const c of db.prepare("SELECT * FROM commandes WHERE livreur_id=? AND statut='route'").all(s.livreur_id))
+    for (const c of db.prepare("SELECT * FROM commandes WHERE livreur_id=? AND statut IN ('prise','route')").all(s.livreur_id))
       for (const r of fluxClients.get(c.token) || []) envoyer(r, vueClient(c));
-    for (const f of fluxEquipe) if (f.session.role === 'cuisine') envoyer(f.res, etatEquipe(f.session));
+    for (const f of fluxEquipe) if (f.session.role === 'gerant') envoyer(f.res, etatEquipe(f.session));
     return { ok: true };
   },
   async 'POST /api/livreur/service'(req) {
@@ -349,9 +355,9 @@ const routes = {
     db.prepare('UPDATE livreurs SET actif=? WHERE id=?').run((await corps(req)).actif ? 1 : 0, s.livreur_id);
     diffuser(null); return { ok: true };
   },
-  async 'POST /api/equipe/ouvert'(req) { equipe(req, 'cuisine'); regler('ouvert', (await corps(req)).ouvert ? 1 : 0); diffuser(null); return { ok: true }; },
+  async 'POST /api/equipe/ouvert'(req) { equipe(req, 'gerant'); regler('ouvert', (await corps(req)).ouvert ? 1 : 0); diffuser(null); return { ok: true }; },
   async 'POST /api/equipe/carte/:id'(req, res, [id]) {
-    equipe(req, 'cuisine');
+    equipe(req, 'gerant');
     const p = PLATS.find((x) => x.id === id) || refuser(404, 'Plat introuvable.'), b = await corps(req);
     const a = db.prepare('SELECT * FROM carte WHERE plat_id=?').get(id), prix = a ? JSON.parse(a.prix) : {};
     for (const c of p.choix) if (b.prix && c.id in b.prix) {
@@ -364,7 +370,7 @@ const routes = {
     return { plats: carte() };
   },
   'GET /api/equipe/inscrits.csv'(req, res) {
-    equipe(req, 'cuisine');
+    equipe(req, 'gerant');
     const q = (v) => `"${String(v).replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""')}"`;
     const l = db.prepare('SELECT * FROM clients WHERE offres=1 ORDER BY offres_le DESC').all();
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inscrits-offres.csv"', 'Cache-Control': 'no-store' });

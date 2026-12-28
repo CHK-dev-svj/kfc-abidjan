@@ -17,7 +17,7 @@ export default function Conditions() {
       <p>Au-delà de {FRAIS.at(-1).km} km, l’adresse n’est pas desservie. Les durées affichées sont des estimations : la circulation peut les allonger.</p>
       <h2>4. Payer</h2><p>Vous payez à la livraison, en espèces ou par Wave, Orange Money, MTN MoMo ou Moov Money. L’application ne demande jamais de numéro de carte ni de code secret.</p>
       <h2>5. Recevoir la commande</h2><p>Un code à 4 chiffres s’affiche sur votre suivi. Donnez-le au livreur une fois la commande en main : il confirme la remise. Vérifiez vos plats à ce moment-là et signalez tout problème au restaurant.</p>
-      <h2>6. Annuler</h2><p>Vous pouvez annuler depuis le suivi tant que la cuisine n’a pas commencé. Ensuite, contactez le restaurant.</p>
+      <h2>6. Annuler</h2><p>Vous pouvez annuler depuis le suivi tant qu’aucun livreur n’a pris votre commande. Ensuite, écrivez au livreur ou contactez le restaurant.</p>
       <h2>7. Réserver une table</h2><p>La réservation se fait au moins {SUR_PLACE.delai} minutes et au plus {SUR_PLACE.jours} jours à l’avance, pour {SUR_PLACE.maxPersonnes} personnes maximum. La table est gardée {SUR_PLACE.duree / 60 === 1.5 ? '1 h 30' : `${SUR_PLACE.duree} minutes`} à partir de l’heure choisie. Le placement demandé dépend des places libres. Les menus choisis se règlent sur place. Vous pouvez annuler depuis votre billet jusqu’à l’heure prévue.</p>
       <h2>8. Offres</h2><p>Les offres par WhatsApp ou SMS sont facultatives et ne conditionnent pas la commande. Vous pouvez les arrêter à tout moment.</p>
       <h2>9. Allergènes</h2><p>L’application n’affiche pas les allergènes. En cas d’allergie, contactez le restaurant avant de commander.</p>

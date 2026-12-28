@@ -19,11 +19,12 @@ export default function Confidentialite() {
         <div><dt>Position du repère et indications</dt><dd>Calculer les frais, choisir le restaurant et guider le livreur. Votre position GPS n’est lue que si vous touchez « Me localiser ».</dd></div>
         <div><dt>Commandes et réservations</dt><dd>Assurer le service et répondre à vos questions.</dd></div>
         <div><dt>Accord pour les offres</dt><dd>Vous envoyer des promotions par WhatsApp ou SMS, uniquement si vous l’avez activé. Nous gardons la date de votre accord.</dd></div>
-        <div><dt>Position du livreur</dt><dd>Vous montrer son trajet pendant votre livraison, et seulement à ce moment-là.</dd></div>
+        <div><dt>Position du livreur</dt><dd>Vous montrer où il est, depuis le moment où il prend votre commande jusqu’à la remise.</dd></div>
+        <div><dt>Messages avec le livreur</dt><dd>Vous retrouver plus facilement. Seuls vous et votre livreur les lisez dans l’application, et l’échange se ferme à la remise.</dd></div>
         <div><dt>Pages vues</dt><dd>Compter les visites, uniquement avec votre accord. Ce sont des totaux par jour, sans adresse IP ni identifiant.</dd></div>
       </dl>
       <h2>Combien de temps</h2>
-      <p>Les commandes et les réservations sont rendues anonymes au bout de 12 mois : prénom, numéro, repère et trajet sont effacés. Un compte sans activité pendant 24 mois est anonymisé. Les compteurs de visites sont supprimés après 13 mois.</p>
+      <p>Les commandes et les réservations sont rendues anonymes au bout de 12 mois : prénom, numéro, repère et trajet sont effacés. Un compte sans activité pendant 24 mois est anonymisé. Les messages sont supprimés au bout de 30 jours, les compteurs de visites au bout de 13 mois.</p>
       <h2>Qui d’autre reçoit des informations</h2>
       <ul>
         <li><b>OpenFreeMap</b> fournit les images de la carte et reçoit votre adresse IP.</li>

@@ -11,7 +11,7 @@ export const ENTETES = {
   '/confidentialite': ['Politique de confidentialité, KFC Abidjan', 'Quelles données l’application utilise, pourquoi, combien de temps, et comment exercer vos droits.'],
   '/conditions': ['Conditions générales, KFC Abidjan', 'Commande, livraison, paiement, annulation et réservation : les règles de l’application.'],
   '/compte': ['Mon compte, KFC Abidjan', 'Créez votre compte et retrouvez vos commandes, vos tables et vos favoris.', true],
-  '/cuisine': ['Espace cuisine, KFC Abidjan', 'Accès réservé à l’équipe du restaurant.', true],
+  '/gerant': ['Espace gérant, KFC Abidjan', 'Accès réservé au restaurant.', true],
   '/livreur': ['Espace livreur, KFC Abidjan', 'Accès réservé aux livreurs.', true],
   '/404': ['Page introuvable, KFC Abidjan', 'Cette page n’existe pas ou plus.', true],
 };

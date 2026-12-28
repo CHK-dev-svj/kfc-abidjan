@@ -29,7 +29,7 @@
 .glisse[data-vers=d] { transition: --d .26s cubic-bezier(.3, .8, .3, 1), --g .52s cubic-bezier(.5, 0, .15, 1); } .glisse[data-vers=g] { transition: --g .26s cubic-bezier(.3, .8, .3, 1), --d .52s cubic-bezier(.5, 0, .15, 1); } .glisse[data-vide=oui] .glisse-copie { display: none; }
 .segments.glisse { display: inline-flex; } .segments .glisse-copie { padding: 4px; background: var(--sur); color: var(--rouge); } [data-champ=blanc] .segments .glisse-copie { color: #fff; } .segments input:checked + span, .planche[data-champ=blanc] .segments input:checked + span { background: none; color: inherit; } .glisse-copie span { display: grid; place-items: center; font-weight: 600; white-space: nowrap; }
 .onglets .glisse { flex: none; display: flex; gap: 6px; width: max-content; --h: 0px; } .onglets .glisse > a, .onglets .glisse > button, .onglets .glisse-copie span { flex: none; min-height: 46px; padding: 0 18px; border-radius: 10px; display: grid; place-items: center; font-weight: 600; text-decoration: none; white-space: nowrap; } .onglets .glisse-copie { gap: 6px; background: var(--rouge); color: #fff; } .onglets .glisse > [aria-current] { background: none !important; color: inherit; }
-.cuisine .onglets { position: static; background: none; box-shadow: none; padding: 0; flex: 1; } .cuisine .onglets .glisse-copie { background: #fff; color: var(--rouge); } .cuisine .onglets a:hover, .cuisine .onglets button:hover { background: #ffffff1f; }
+.gerant .onglets { position: static; background: none; box-shadow: none; padding: 0; flex: 1; } .gerant .onglets .glisse-copie { background: #fff; color: var(--rouge); } .gerant .onglets a:hover, .gerant .onglets button:hover { background: #ffffff1f; }
 
 /* 5. Chargement qui passe le relais */
 .photo { display: block; position: relative; width: 100%; height: 100%; } .photo img { width: 100%; height: 100%; object-fit: contain; }
@@ -80,7 +80,7 @@
 .invite .suiveur { overflow: hidden; } .invite .suiveur img { height: 100%; }
 .planche-image { overflow: visible; }
 [data-champ-form] { scroll-margin-top: 24px; }
-@media (max-width: 860px) { .cuisine .onglets { order: 5; flex: 1 0 100%; margin: 0 calc(var(--cote) * -1); padding: 0 var(--cote); } .cuisine > header > .rond { margin-left: auto; } }
+@media (max-width: 860px) { .gerant .onglets { order: 5; flex: 1 0 100%; margin: 0 calc(var(--cote) * -1); padding: 0 var(--cote); } .gerant > header > .rond { margin-left: auto; } }
 
 /* Version de démonstration */
 .marque { position: relative; } .demo-mot { position: absolute; right: 0; top: 100%; margin-top: -12px; font: 600 12px/1 var(--texte); letter-spacing: 0; opacity: .85; }

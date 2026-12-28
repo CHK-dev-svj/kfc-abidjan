@@ -9,6 +9,7 @@ import './salle.css';
 import './gestes.css';
 import { aimanter } from './lib/gestes.jsx';
 import './legal.css';
+import './discussion.css';
 import { cheminActuel } from './lib/base.js';
 import { entete, estConnue } from './lib/entetes.js';
 import { compterPage } from './lib/mesure.js';
@@ -25,7 +26,7 @@ const pages = [
   [/^\/livreur$/, () => import('./pages/Livreur.jsx')],
   [/^\/confidentialite$/, () => import('./pages/Confidentialite.jsx')],
   [/^\/conditions$/, () => import('./pages/Conditions.jsx')],
-  [/^\/cuisine$/, () => import('./pages/Cuisine.jsx')],
+  [/^\/gerant$/, () => import('./pages/Gerant.jsx')],
 ];
 
 function Appli() {

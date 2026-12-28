@@ -4,10 +4,10 @@ import { RESTAURANTS, FRAIS, PAIEMENTS, PREPARATION_MIN, SUR_PLACE, LIVREURS, PL
 import { devis } from '../../server/geo.mjs';
 import * as R from '../../server/regles.mjs';
 
-export const CODES = { cuisine: '111111', livreur: '222222' };
+export const CODES = { gerant: '111111', livreur: '222222' };
 const CLE = 'kfc.demo', bus = new EventTarget();
 const vide = () => ({ n: 0, clients: [], sessions: [], commandes: [], tables: [], carte: {}, mesures: [], ouvert: true, equipe: {}, livreurs: LIVREURS.map((l) => ({ ...l, actif: 0, lat: null, lng: null, vu: null })) });
-const lire = () => { try { return { ...vide(), ...JSON.parse(localStorage.getItem(CLE)) }; } catch { return vide(); } };
+const lire = () => { try { const e = { ...vide(), ...JSON.parse(localStorage.getItem(CLE)) }; e.commandes = e.commandes.filter((c) => !['cuisine', 'prete'].includes(c.statut)); return e; } catch { return vide(); } };
 const changer = (f) => { const e = lire(), r = f(e); e.commandes = e.commandes.slice(-25); e.tables = e.tables.slice(-40); localStorage.setItem(CLE, JSON.stringify(e)); bus.dispatchEvent(new Event('maj')); return r; };
 const hasard = (n, base = 36) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => (x % base).toString(base)).join('');
 const refus = R.refuser;
@@ -17,17 +17,17 @@ const prises = (e, id) => e.tables.filter((t) => t.restaurant_id === id && ['con
 const livreur = (e, id) => e.livreurs.find((l) => l.id === id);
 const commande = (e, t) => e.commandes.find((c) => c.token === t) || refus(404, 'Commande introuvable sur cet appareil. En démonstration, chaque téléphone garde ses propres commandes.');
 const table = (e, t) => e.tables.find((x) => x.token === t) || refus(404, 'Réservation introuvable sur cet appareil.');
-const vueClient = (e, c) => ({ ...R.vueCommande(c, livreur(e, c.livreur_id)), prenom: c.prenom, code: c.code, offres: !!e.clients.find((x) => x.id === c.client_id)?.offres });
+const vueClient = (e, c) => ({ ...R.vueCommande(c, livreur(e, c.livreur_id)), prenom: c.prenom, code: c.code, offres: !!e.clients.find((x) => x.id === c.client_id)?.offres, messages: c.messages || [] });
+const ecrire = (c, de, v) => { if (!R.EN_COURS.includes(c.statut)) refus(409, 'La discussion est ouverte pendant la livraison seulement.', 'message'); const texte = R.messageValide(v); (c.messages ??= []).push({ id: (c.messages.at(-1)?.id || 0) + 1, de, texte, le: Date.now() }); return { ok: true }; };
 const vueTable = (t) => ({ ...R.vueReservation(t), code: t.code });
 const session = (e, role) => (e.equipe[role] ? { role, livreur_id: role === 'livreur' ? 'l1' : null } : refus(401, 'Connectez-vous.'));
 const etape = (c, statut) => { c.statut = statut; c.histo.push({ statut, le: Date.now() }); };
 function etatEquipe(e, s) {
-  const depuis = Date.now() - 864e5, actuel = e.commandes.filter((c) => c.cree > depuis);
-  const l = s.role === 'cuisine' ? [...actuel].reverse() : actuel.filter((c) => ['cuisine', 'prete', 'route'].includes(c.statut) && (!c.livreur_id || c.livreur_id === s.livreur_id));
+  const l = s.role !== 'livreur' ? [] : e.commandes.filter((c) => c.cree > Date.now() - 864e5 && (c.statut === 'nouvelle' || (c.livreur_id === s.livreur_id && R.EN_COURS.includes(c.statut))));
   return {
     role: s.role, demo: true, ouvert: e.ouvert, moi: livreur(e, s.livreur_id),
-    commandes: l.map((c) => { const v = { ...R.vueCommande(c, livreur(e, c.livreur_id)), prenom: c.prenom, tel: c.tel }; if (s.role === 'livreur' && c.livreur_id !== s.livreur_id) { delete v.prenom; delete v.tel; } return v; }),
-    ...(s.role === 'cuisine' ? { livreurs: e.livreurs, inscrits: { n: e.clients.length, o: e.clients.filter((c) => c.offres).length }, tables: e.tables.filter((t) => t.debut > Date.now() - 432e5).sort((a, b) => a.debut - b.debut).map((t) => ({ ...vueTable(t), tel: t.tel })) } : {}),
+    commandes: l.map((c) => { const v = R.vueCommande(c, livreur(e, c.livreur_id)); if (c.livreur_id === s.livreur_id) return { ...v, prenom: c.prenom, tel: c.tel, messages: c.messages || [] }; const { repere, note, lat, lng, trajet, ...libre } = v; return libre; }),
+    ...(s.role === 'gerant' ? { livreurs: e.livreurs, inscrits: { n: e.clients.length, o: e.clients.filter((c) => c.offres).length }, tables: e.tables.filter((t) => t.debut > Date.now() - 432e5).sort((a, b) => a.debut - b.debut).map((t) => ({ ...vueTable(t), tel: t.tel })) } : {}),
   };
 }
 
@@ -55,7 +55,9 @@ const routes = {
     return { token };
   },
   'GET commandes/:t': (b, [t]) => { const e = lire(); return vueClient(e, commande(e, t)); },
-  'POST commandes/:t/annuler': (b, [t]) => changer((e) => { const c = commande(e, t); if (c.statut !== 'nouvelle') refus(409, 'La cuisine a déjà commencé. Appelez le restaurant pour annuler.'); etape(c, 'annulee'); return vueClient(e, c); }),
+  'POST commandes/:t/annuler': (b, [t]) => changer((e) => { const c = commande(e, t); if (c.statut !== 'nouvelle') refus(409, 'Un livreur a déjà pris votre commande. Écrivez-lui.'); etape(c, 'annulee'); return vueClient(e, c); }),
+  'POST commandes/:t/messages': (b, [t]) => changer((e) => ecrire(commande(e, t), 'client', b.texte)),
+  'POST equipe/commandes/:t/messages': (b, [id], q, role) => changer((e) => { const s = session(e, role), c = e.commandes.find((x) => x.id === +id && x.livreur_id === s.livreur_id) || refus(403, 'Cette course n’est pas la vôtre.'); return ecrire(c, 'livreur', b.texte); }),
   'POST commandes/:t/stop-offres': (b, [t]) => changer((e) => { e.clients.find((x) => x.id === commande(e, t).client_id).offres = false; return { ok: true }; }),
   'GET reservations/creneaux': (b, _, q) => { if (!R.resto(q.get('restaurant'))) refus(400, 'Choisissez un restaurant.', 'restaurant'); return { creneaux: R.calculerCreneaux(prises(lire(), q.get('restaurant')), q.get('date') || '') }; },
   'POST reservations': (b) => changer((e) => {
@@ -67,26 +69,26 @@ const routes = {
   }),
   'GET reservations/:t': (b, [t]) => vueTable(table(lire(), t)),
   'POST reservations/:t/annuler': (b, [t]) => changer((e) => { const r = table(e, t); if (r.statut !== 'confirmee' || r.debut < Date.now()) refus(409, 'Cette réservation ne peut plus être annulée ici. Voyez avec le restaurant.'); r.statut = 'annulee'; return vueTable(r); }),
-  'POST equipe/connexion': (b) => changer((e) => { const role = Object.keys(CODES).find((r) => CODES[r] === R.texte(b.code, 20)); if (!role) refus(401, `Code incorrect. En démonstration : ${CODES.cuisine} pour la cuisine, ${CODES.livreur} pour le livreur.`, 'code'); e.equipe[role] = true; return { role }; }),
+  'POST equipe/connexion': (b) => changer((e) => { const role = Object.keys(CODES).find((r) => CODES[r] === R.texte(b.code, 20)); if (!role) refus(401, `Code incorrect. En démonstration : ${CODES.livreur} pour le livreur.`, 'code'); e.equipe[role] = true; return { role }; }),
   'POST equipe/deconnexion': (b, _, q, role) => changer((e) => { delete e.equipe[role]; if (role === 'livreur') livreur(e, 'l1').actif = 0; return { ok: true }; }),
   'GET equipe/etat': (b, _, q, role) => { const e = lire(); return etatEquipe(e, session(e, role)); },
   'POST equipe/commandes/:t/etape': (b, [id], q, role) => changer((e) => {
     const s = session(e, role), c = e.commandes.find((x) => x.id === +id) || refus(404, 'Commande introuvable.');
-    if (role === 'cuisine') { if (!(R.ETAPES_CUISINE[c.statut] || []).includes(b.vers)) refus(409, 'Cette commande a déjà changé d’étape.'); return etape(c, b.vers); }
-    if (b.vers === 'accepter') { if (c.livreur_id || !['cuisine', 'prete'].includes(c.statut)) refus(409, 'Un autre livreur vient de prendre cette course.'); c.livreur_id = s.livreur_id; return {}; }
+    if (b.vers === 'prise') { if (e.commandes.some((x) => x.livreur_id === s.livreur_id && R.EN_COURS.includes(x.statut))) refus(409, 'Terminez d’abord votre course.'); if (c.livreur_id || c.statut !== 'nouvelle') refus(409, 'Un autre livreur vient de prendre cette course.'); c.livreur_id = s.livreur_id; return etape(c, 'prise'); }
     if (c.livreur_id !== s.livreur_id) refus(403, 'Cette course n’est pas la vôtre.');
-    if (b.vers === 'route') { if (c.statut !== 'prete') refus(409, 'La commande n’est pas encore prête.'); return etape(c, 'route'); }
+    if (b.vers === 'rendre') { if (c.statut !== 'prise') refus(409, 'La commande est déjà avec vous : livrez-la.'); c.livreur_id = null; c.messages = []; return etape(c, 'nouvelle'); }
+    if (b.vers === 'route') { if (c.statut !== 'prise') refus(409, 'Cette commande a déjà changé d’étape.'); return etape(c, 'route'); }
     if (c.statut !== 'route') refus(409, 'Récupérez d’abord la commande.'); if (R.texte(b.code, 8) !== c.code) refus(400, 'Code incorrect. Demandez les 4 chiffres au client.', 'code'); etape(c, 'livree');
   }),
   'POST livreur/position': (b) => changer((e) => { session(e, 'livreur'); Object.assign(livreur(e, 'l1'), R.position(b), { vu: Date.now() }); return { ok: true }; }),
   'POST livreur/service': (b) => changer((e) => { session(e, 'livreur'); livreur(e, 'l1').actif = b.actif ? 1 : 0; return { ok: true }; }),
-  'POST equipe/ouvert': (b) => changer((e) => { session(e, 'cuisine'); e.ouvert = !!b.ouvert; return { ok: true }; }),
+  'POST equipe/ouvert': (b) => changer((e) => { session(e, 'gerant'); e.ouvert = !!b.ouvert; return { ok: true }; }),
   'POST equipe/carte/:t': (b, [id]) => changer((e) => {
-    session(e, 'cuisine'); const p = PLATS.find((x) => x.id === id) || refus(404, 'Plat introuvable.'), m = e.carte[id] || { prix: {}, dispo: true };
+    session(e, 'gerant'); const p = PLATS.find((x) => x.id === id) || refus(404, 'Plat introuvable.'), m = e.carte[id] || { prix: {}, dispo: true };
     for (const c of p.choix) if (b.prix && c.id in b.prix) { const n = Number(b.prix[c.id]); if (!Number.isInteger(n) || n < 100 || n > 200000) refus(400, 'Entrez un prix entre 100 et 200 000 FCFA.', 'prix'); m.prix[c.id] = n; }
     if (typeof b.dispo === 'boolean') m.dispo = b.dispo; e.carte[id] = m; return { plats: plats(e) };
   }),
-  'POST equipe/reservations/:t/etape': (b, [id]) => changer((e) => { session(e, 'cuisine'); const r = e.tables.find((x) => x.id === +id) || refus(404, 'Réservation introuvable.'); if (!(R.ETAPES_TABLE[r.statut] || []).includes(b.vers)) refus(409, 'Cette réservation a déjà changé d’état.'); r.statut = b.vers; return {}; }),
+  'POST equipe/reservations/:t/etape': (b, [id]) => changer((e) => { session(e, 'gerant'); const r = e.tables.find((x) => x.id === +id) || refus(404, 'Réservation introuvable.'); if (!(R.ETAPES_TABLE[r.statut] || []).includes(b.vers)) refus(409, 'Cette réservation a déjà changé d’état.'); r.statut = b.vers; return {}; }),
 };
 const table_ = Object.entries(routes).map(([k, f]) => { const [m, c] = k.split(' '); return { m, f, re: new RegExp('^' + c.replace(/:t/g, '([\\w-]+)') + '$') }; });
 

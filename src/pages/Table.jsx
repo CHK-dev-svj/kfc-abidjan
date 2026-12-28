@@ -21,10 +21,10 @@ function agenda(r) {
 }
 
 export default function Table({ token }) {
-  const [r, setR] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState(''), [lien, setLien] = useState(true), [, tic] = useState(0);
+  const [r, setR] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState(''), [connecte, setConnecte] = useState(true), [, tic] = useState(0);
   useEffect(() => {
     let stop = () => {}, la = true;
-    api(`reservations/${token}`).then((x) => { if (!la) return; setR(x); stop = ecouter(`reservations/${token}/flux`, setR, setLien); }).catch((e) => la && setErr(e.message));
+    api(`reservations/${token}`).then((x) => { if (!la) return; setR(x); stop = ecouter(`reservations/${token}/flux`, setR, setConnecte); }).catch((e) => la && setErr(e.message));
     const t = setInterval(() => tic((x) => x + 1), 30000); return () => { la = false; stop(); clearInterval(t); };
   }, [token]);
   useEffect(() => { if (r?.statut === 'annulee') tables.poser((t) => t.filter((x) => x.token !== token)); }, [r?.statut]);
@@ -36,7 +36,7 @@ export default function Table({ token }) {
     <main class="billet-page" data-etat={r.statut}>
       <section class="billet">
         <header><Marque /><Lien class="rond" vers="/catalogues" aria-label="Retour aux catalogues"><Icone n="x" /></Lien></header>
-        {!lien && <p class="horsligne" role="status">Connexion perdue. Nouvelle tentative…</p>}
+        {!connecte && <p class="horsligne" role="status">Connexion perdue. Nouvelle tentative…</p>}
         <div aria-live="polite"><h1>{PHRASES[r.statut]}</h1>{ok && <p class="dans">{dans(r.debut)}</p>}</div>
         <p class="billet-heure">{heure(r.debut)}</p>
         <p class="billet-jour">{jourLong(r.debut)}<br />KFC {x.nom}, au nom de {r.prenom}</p>

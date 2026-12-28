@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { Bouton } from '../lib/gestes.jsx';
 
-/** Dans la cuisine : le lien à envoyer aux téléphones qui participent au test. */
+/** Chez le livreur et le gérant : le lien à envoyer aux téléphones qui participent au test. */
 export default function Invitation({ chemin }) {
   const [dit, setDit] = useState(''), lien = location.origin + chemin, texte = `Teste le site avec moi : ${lien}`;
   const copier = async () => { try { await navigator.clipboard.writeText(lien); setDit('Lien copié.'); } catch { setDit(lien); } };

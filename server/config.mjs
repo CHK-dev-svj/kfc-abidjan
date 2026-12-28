@@ -1,4 +1,4 @@
-// Données du restaurant. Les prix et les ruptures se changent aussi depuis /cuisine, onglet Carte.
+// Données du restaurant. Les prix et les ruptures se changent aussi depuis /gerant, onglet Carte.
 // lu: true  = prix lu sur les photos du restaurant ; lu: false = prix provisoire, à confirmer.
 
 export const PLATS = [
