@@ -39,7 +39,6 @@ function Bandes({ plats, formules }) {
 
 export default function Catalogues() {
   const tab = tables.utiliser().filter((t) => t.debut > Date.now() - 36e5).sort((a, b) => a.debut - b.debut)[0];
-  useEffect(() => { document.title = 'Catalogues, KFC Abidjan'; }, []);
   return (
     <Coque class="catalogues">{({ plats, formules, moi }) => <>
       <header class="catalogues-tete"><h1>{moi ? `${moi.prenom}, livré chez vous ou servi sur place ?` : 'Livré chez vous ou servi sur place ?'}</h1>

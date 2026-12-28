@@ -1,10 +1,12 @@
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
-import { db, jeton, chiffres, verifierCode, fichierCodes, reglage, regler } from './db.mjs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { db, jeton, chiffres, verifierCode, fichierCodes, reglage, regler, purger } from './db.mjs';
+import { estConnue } from '../src/lib/entetes.js';
 import { PLATS, RESTAURANTS, FRAIS, PAIEMENTS, PREPARATION_MIN, SUR_PLACE } from './config.mjs';
 import { devis } from './geo.mjs';
-import { Refus, refuser, resto, texte, position, telephone, instant, appliquerCarte, calculerFormules, calculerCreneaux, vueCommande, vueReservation, verifierLignes, verifierReservation, monnaieValide, ETAPES_CUISINE, ETAPES_TABLE } from './regles.mjs';
+import { Refus, refuser, resto, texte, position, telephone, instant, appliquerCarte, calculerFormules, calculerCreneaux, vueCommande, vueReservation, verifierLignes, verifierReservation, monnaieValide, ETAPES_CUISINE, ETAPES_TABLE, prenomValide, sansLien, mesureValide } from './regles.mjs';
 
 const DEV = process.argv.includes('--dev');
 const DEMO = DEV || process.env.DEMO === '1';
@@ -25,6 +27,21 @@ function limiter(req, nom, max, ms, qui = adresse(req)) {
   s.push(t); seaux.set(cle, s);
 }
 setInterval(() => { const t = Date.now(); for (const [k, s] of seaux) if (t - s.at(-1) > 9e5) seaux.delete(k); }, 3e5).unref();
+
+// ---------- Anti-robots ----------
+// Un sceau daté et signé accompagne chaque formulaire : ni trop rapide, ni périmé, ni réutilisé.
+if (!reglage('secret')) regler('secret', jeton());
+const SECRET = reglage('secret'), utilises = new Map(), signer = (t) => createHmac('sha256', SECRET).update(t).digest('base64url');
+const nouveauSceau = () => { const t = `${Date.now()}-${jeton().slice(0, 8)}`; return `${t}.${signer(t)}`; };
+function verifierSceau(b) {
+  if (b.site_web) refuser(400, 'Envoi refusé.');
+  const [t = '', s = ''] = String(b.sceau || '').split('.'), bon = signer(t), age = Date.now() - parseInt(t, 10);
+  if (s.length !== bon.length || !timingSafeEqual(Buffer.from(s), Buffer.from(bon)) || !(age < 432e5) || utilises.has(t)) refuser(400, 'La page est restée ouverte trop longtemps. Réessayez.', 'sceau');
+  if (age < 1200) refuser(400, 'Un instant, puis réessayez.', 'sceau');
+  return () => utilises.set(t, Date.now());
+}
+setInterval(() => { for (const [k, t] of utilises) if (Date.now() - t > 432e5) utilises.delete(k); }, 36e5).unref();
+purger(); setInterval(() => purger(), 864e5).unref();
 
 // ---------- Carte ----------
 function carte() {
@@ -125,10 +142,16 @@ function etape(c, statut, plus = {}) {
 const routes = {
   'GET /api/carte': () => ({ plats: carte(), formules: formules(), surPlace: SUR_PLACE, restaurants: RESTAURANTS, frais: FRAIS, ouvert: ouvert(), demo: DEMO }),
 
+  'GET /api/formulaire': (req) => { limiter(req, 'formulaire', 600, 6e5); return { sceau: nouveauSceau() }; },
+  async 'POST /api/mesure'(req) {
+    limiter(req, 'mesure', 3000, 6e5); const { nom } = await corps(req); if (!mesureValide(nom)) refuser(400, 'Mesure inconnue.');
+    db.prepare('INSERT INTO mesures VALUES(?,?,1) ON CONFLICT(jour,nom) DO UPDATE SET n=n+1').run(new Date().toISOString().slice(0, 10), nom); return { ok: true };
+  },
+  'GET /api/equipe/audience'(req) { equipe(req, 'cuisine'); return { lignes: db.prepare('SELECT * FROM mesures WHERE jour>=? ORDER BY jour').all(new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10)) }; },
+
   async 'POST /api/optin'(req) {
     limiter(req, 'optin', 150, 6e5);
-    const b = await corps(req), prenom = texte(b.prenom, 40), tel = telephone(b.tel), offres = b.offres === true ? 1 : 0, t = Date.now();
-    if (prenom.length < 2) refuser(400, 'Entrez votre prénom.', 'prenom');
+    const b = await corps(req), user = verifierSceau(b), prenom = prenomValide(b.prenom), tel = telephone(b.tel), offres = b.offres === true ? 1 : 0, t = Date.now();
     const deja = db.prepare('SELECT * FROM clients WHERE tel=?').get(tel);
     let id;
     if (deja) {
@@ -137,7 +160,7 @@ const routes = {
       if (offres && !deja.offres) db.prepare('UPDATE clients SET offres=1, offres_le=? WHERE id=?').run(t, id);
     } else id = Number(db.prepare('INSERT INTO clients(token,prenom,tel,offres,offres_le,cree) VALUES(?,?,?,?,?,?)').run(jeton(), prenom, tel, offres, offres ? t : null, t).lastInsertRowid);
     const j = jeton();
-    db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(j, id, prenom, t);
+    db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(j, id, prenom, t); user();
     diffuser(null);
     return { jeton: j, prenom, tel };
   },
@@ -160,7 +183,7 @@ const routes = {
     if (deja) return deja.client_id === s.id ? { token: deja.token } : refuser(409, 'Demande déjà utilisée.');
     const c = carte();
     const lignes = verifierLignes(b.lignes, c);
-    const pos = position(b), repere = texte(b.repere, 200);
+    const pos = position(b), repere = sansLien(b.repere, 200, 'repere'), note = sansLien(b.note, 200, 'note');
     if (repere.length < 4) refuser(400, 'Donnez un repère au livreur : immeuble, pharmacie, portail…', 'repere');
     if (!PAIEMENTS.includes(b.paiement)) refuser(400, 'Choisissez un moyen de paiement.', 'paiement');
     const d = await devis(pos);
@@ -170,7 +193,7 @@ const routes = {
     const token = jeton(), t = Date.now();
     try {
       db.prepare('INSERT INTO commandes(token,cle,client_id,prenom,tel,statut,lignes,sous_total,frais,total,paiement,monnaie,lat,lng,repere,note,restaurant_id,trajet,distance,duree,code,histo,cree) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(token, cle, s.id, s.prenom, s.tel, 'nouvelle', JSON.stringify(lignes), sousTotal, d.frais, total, b.paiement, monnaie, pos.lat, pos.lng, repere, texte(b.note, 200), d.restaurant.id, JSON.stringify(d.trajet.points), d.trajet.distance, d.trajet.duree, chiffres(4), JSON.stringify([{ statut: 'nouvelle', le: t }]), t);
+        .run(token, cle, s.id, s.prenom, s.tel, 'nouvelle', JSON.stringify(lignes), sousTotal, d.frais, total, b.paiement, monnaie, pos.lat, pos.lng, repere, note, d.restaurant.id, JSON.stringify(d.trajet.points), d.trajet.distance, d.trajet.duree, chiffres(4), JSON.stringify([{ statut: 'nouvelle', le: t }]), t);
     } catch (e) {
       const double = db.prepare('SELECT token FROM commandes WHERE cle=? AND client_id=?').get(cle, s.id);
       if (double) return double;
@@ -215,7 +238,7 @@ const routes = {
     if (db.prepare("SELECT COUNT(*) n FROM reservations WHERE client_id=? AND statut='confirmee' AND debut>?").get(s.id, t).n >= SUR_PLACE.parNumero) refuser(409, `Ce numéro a déjà ${SUR_PLACE.parNumero} réservations à venir. Annulez-en une pour continuer.`);
     const token = jeton();
     db.prepare('INSERT INTO reservations(token,cle,client_id,prenom,tel,statut,restaurant_id,debut,personnes,formules,total,placement,note,code,cree) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(token, cle, s.id, s.prenom, s.tel, 'confirmee', r.id, instant(b.date, b.heure), n, JSON.stringify(choisies), choisies.reduce((x, y) => x + y.prix * y.qte, 0), b.placement, texte(b.note, 200), chiffres(4), t);
+      .run(token, cle, s.id, s.prenom, s.tel, 'confirmee', r.id, instant(b.date, b.heure), n, JSON.stringify(choisies), choisies.reduce((x, y) => x + y.prix * y.qte, 0), b.placement, sansLien(b.note, 200, 'note'), chiffres(4), t);
     diffuser(null);
     return { token };
   },
@@ -323,15 +346,22 @@ const table = Object.entries(routes).map(([k, f]) => {
 });
 
 // ---------- Fichiers ----------
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.xml': 'application/xml', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 async function fichier(req, res, chemin) {
   const racine = join(process.cwd(), 'dist');
   let f = normalize(join(racine, decodeURIComponent(chemin)));
   if (f !== racine && !f.startsWith(racine + sep)) f = racine;
-  if (!(await stat(f).catch(() => null))?.isFile()) { if (extname(chemin)) { res.writeHead(404).end(); return; } f = join(racine, 'index.html'); }
+  const existe = async (x) => (await stat(x).catch(() => null))?.isFile(), propre = chemin.replace(/(.)\/$/, '$1');
+  let code = 200;
+  if (!(await existe(f))) {
+    if (extname(chemin)) { res.writeHead(404).end(); return; }
+    // Chaque page a son fichier, avec son titre et son aperçu ; une adresse inconnue rend une vraie erreur 404.
+    f = join(racine, `${propre.slice(1)}.html`);
+    if (!f.startsWith(racine + sep) || !(await existe(f))) { code = estConnue(propre) ? 200 : 404; f = join(racine, code === 200 ? 'index.html' : '404.html'); }
+  }
   const data = await readFile(f).catch(() => null);
   if (!data) { res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Lancez d’abord : npm run build'); return; }
-  res.writeHead(200, { 'Content-Type': types[extname(f)] || 'application/octet-stream', 'Cache-Control': chemin.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' }).end(data);
+  res.writeHead(code, { 'Content-Type': types[extname(f)] || 'application/octet-stream', 'Cache-Control': chemin.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' }).end(data);
 }
 
 const serveur = http.createServer();
@@ -342,6 +372,12 @@ serveur.on('request', async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  // HTTPS=1 : toute visite en http est renvoyée vers https, et le navigateur s'en souvient un an.
+  if (process.env.HTTPS === '1') {
+    const proto = process.env.PROXY === '1' ? req.headers['x-forwarded-proto']?.split(',').at(-1).trim() : 'https', hote = process.env.SITE_URL ? new URL(process.env.SITE_URL).host : /^[\w.-]+(:\d+)?$/.exec(req.headers.host || '')?.[0];
+    if (proto === 'http' && hote) { res.writeHead(308, { Location: `https://${hote}${req.url}` }).end(); return; }
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  }
   try {
     if (!pathname.startsWith('/api/')) return vite ? vite.middlewares(req, res) : await fichier(req, res, pathname);
     for (const r of table) {

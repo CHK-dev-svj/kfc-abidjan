@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import Coque, { Lien } from '../components/Coque.jsx';
 import { LigneListe } from './Accueil.jsx';
+import Pied from '../components/Pied.jsx';
 import { CATALOGUES, CHAMP } from '../lib/catalogues.js';
 import { Titre, colonneTouche } from '../stage/scene.js';
 import { prix, aller } from '../lib/api.js';
@@ -46,7 +47,7 @@ export default function Catalogue({ token }) {
   const k = CATALOGUES.findIndex((c) => c.id === token), cat = CATALOGUES[k], avant = useRef(k);
   useEffect(() => { avant.current = k; if (!location.hash) return; const t = setTimeout(() => document.querySelector(location.hash)?.scrollIntoView({ block: 'center', behavior: 'instant' }), 60); return () => clearTimeout(t); }, [token]);
   useEffect(() => {
-    if (!cat) return aller('/catalogues'); document.title = `${cat.nom}, KFC Abidjan`;
+    if (!cat) return aller('/catalogues'); 
     const f = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d || e.target.type === 'radio' || e.ctrlKey || e.metaKey || e.altKey || /^(TEXTAREA)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return; const c = CATALOGUES[(k + d + CATALOGUES.length) % CATALOGUES.length]; aller(`/catalogue/${c.id}`); };
     addEventListener('keydown', f); return () => removeEventListener('keydown', f);
   }, [token]);
@@ -59,6 +60,7 @@ export default function Catalogue({ token }) {
       <Onglets libelle="Catalogues" actif={token} items={[...CATALOGUES.map((c) => ({ id: c.id, nom: c.nom, href: `/catalogue/${c.id}`, faire: () => aller(`/catalogue/${c.id}`) })), { id: 'salle', nom: 'Réserver une table', href: '/reservation', faire: () => aller('/reservation', 'var(--sombre)') }]} />
       {l.filter((p) => !p.sansPhoto).map((p, i) => <Planche key={p.id} p={p} i={i} ajout={ajout} />)}
       {sans.length > 0 && <section class="menu"><h2>Aussi au comptoir</h2><ul class="liste">{sans.map((p) => <LigneListe key={p.id} p={p} ajout={ajout} />)}</ul></section>}
+      <Pied />
     </>; }}</Coque>
   );
 }

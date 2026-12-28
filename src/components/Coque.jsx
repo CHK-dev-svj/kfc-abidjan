@@ -51,6 +51,7 @@ export default function Coque({ flotte, scene, liens, droite, sansPanier, class:
             <Lien vers="/reservation" teinte="var(--sombre)">Réserver une table</Lien>
             {recent && <Lien vers={`/suivi/${enCours.token}`}>Suivre ma commande</Lien>}
             {moi && <Lien vers="/compte" teinte="var(--rouge)">Tables, commandes, favoris</Lien>}
+            <Lien vers="/confidentialite">Confidentialité et cookies</Lien>
             {moi && <button type="button" onClick={() => { quitter(); aller('/', 'var(--rouge)'); }}>Me déconnecter</button>}
           </Menu>
           {droite ? droite(ctx) : <button class="sac" ref={sac} onClick={() => setBoite('panier')} aria-label={`Panier, ${nb} article${nb > 1 ? 's' : ''}, ${prix(total)}`}><Icone n="shopping-bag" /><span key={nb}>{nb ? prix(total) : 'Panier'}</span>{nb > 0 && <b key={`n${nb}`}>{nb}</b>}</button>}

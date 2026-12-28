@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import Coque, { Lien } from '../components/Coque.jsx';
 import Vitrine from '../stage/Vitrine.jsx';
 import PlanTable from '../components/PlanTable.jsx';
+import Pied from '../components/Pied.jsx';
+import { compterAction } from '../lib/mesure.js';
 import { PLACEMENTS, compoTexte } from '../lib/catalogues.js';
 import { api, prix, km, aller, calme, jourLong } from '../lib/api.js';
 import { client, tables, brouillon, lieu } from '../lib/panier.js';
@@ -42,7 +44,7 @@ function Formulaire({ formules, restaurants, surPlace, b, poser, plan }) {
       const r = await barre.lancer(() => api('reservations', { jeton: moi.jeton, cle: cle.current, restaurant: b.restaurant, date: b.date, heure: b.heure, personnes: b.personnes, formules: choisies.map(({ id, qte }) => ({ id, qte })), placement: b.placement, note: b.note }));
       const [h, m] = b.heure.split(':').map(Number);
       tables.poser((t) => [{ token: r.token, debut: Date.parse(`${b.date}T00:00:00Z`) + (h * 60 + m) * 6e4, nom: resto.nom }, ...t].slice(0, 20));
-      brouillon.poser({}); aller(`/table/${r.token}`, 'var(--rouge)');
+      compterAction('reservation'); brouillon.poser({}); aller(`/table/${r.token}`, 'var(--rouge)');
     } catch (y) { if (y.champ === 'optin') { client.poser(null); return aller('/compte?suite=reservation', 'var(--rouge)'); } setErr({ [y.champ || 'tout']: y.message, tout: y.message }); if (y.champ === 'heure') setN(n + 1); }
   };
   const Creneaux = ({ titre, l }) => l.length > 0 && <><h4>{titre}</h4><div class="heures relais">{l.map((x) => { const non = x.libres < b.personnes; return <label key={x.heure}><input type="radio" name="heure" disabled={non} checked={b.heure === x.heure && !non} onChange={() => { poser({ heure: x.heure }); effacer('heure'); }} /><span>{x.heure}<small>{x.passe ? 'passé' : !x.libres ? 'complet' : non ? `${x.libres} place${x.libres > 1 ? 's' : ''}` : x.libres <= 8 ? `reste ${x.libres}` : 'libre'}</small></span></label>; })}</div></>;
@@ -89,7 +91,7 @@ function Contenu({ formules, restaurants, surPlace, sac, dire }) {
   const nb = (n) => poser({ personnes: Math.max(1, Math.min(max, n)) }), refB = useRef(b); refB.current = b;
   const vers = () => section.current.scrollIntoView({ behavior: calme() ? 'auto' : 'smooth' });
   useEffect(() => {
-    document.title = 'Réserver une table, KFC Abidjan';
+    
     if (location.hash === '#table') requestAnimationFrame(() => document.querySelector('.resa')?.scrollIntoView({ behavior: 'instant' }));
     const f = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
@@ -114,6 +116,7 @@ function Contenu({ formules, restaurants, surPlace, sac, dire }) {
       <PlanTable n={b.personnes} />
     </section>
     <div id="table"><Formulaire formules={formules} restaurants={restaurants} surPlace={surPlace} b={b} poser={poser} /></div>
+    <Pied />
   </>;
 }
 

@@ -84,4 +84,4 @@
 
 /* Version de démonstration */
 .marque { position: relative; } .demo-mot { position: absolute; right: 0; top: 100%; margin-top: -12px; font: 600 12px/1 var(--texte); letter-spacing: 0; opacity: .85; }
-.avis-demo { position: fixed; z-index: 80; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); margin: 0 auto; max-width: 560px; background: #fff; color: var(--encre); border-radius: 18px; padding: 18px 20px; display: flex; align-items: center; gap: 18px; box-shadow: 0 14px 40px #24020866; animation: monte .5s var(--rebond); } .avis-demo button { flex: none; min-height: 48px; padding: 0 20px; border-radius: 12px; background: var(--rouge); color: #fff; font-weight: 650; }
+

@@ -1,6 +1,7 @@
 // Règles communes au serveur et à la version de démonstration : aucun accès au disque ni au réseau ici.
 import { PLATS, RESTAURANTS, PREPARATION_MIN, FORMULES, PLACEMENTS, SUR_PLACE } from './config.mjs';
 import { reste } from './geo.mjs';
+import { ENTETES } from '../src/lib/entetes.js';
 
 export class Refus extends Error { constructor(code, msg, champ) { super(msg); this.code = code; this.champ = champ; } }
 export const refuser = (code, msg, champ) => { throw new Refus(code, msg, champ); };
@@ -17,6 +18,20 @@ export function telephone(v) {
   if (!/^(01|05|07|21|25|27)\d{8}$/.test(n)) refuser(400, 'Entrez un numéro ivoirien à 10 chiffres, par exemple 07 00 00 00 00.', 'tel');
   return n;
 }
+
+// ---------- Anti-spam et mesure ----------
+export function prenomValide(v) {
+  const p = texte(v, 40);
+  if (p.length < 2) refuser(400, 'Entrez votre prénom.', 'prenom');
+  if (!/^\p{L}[\p{L}'’ -]{1,39}$/u.test(p)) refuser(400, 'Un prénom s’écrit avec des lettres.', 'prenom');
+  return p;
+}
+export function sansLien(v, max, champ) {
+  const t = texte(v, max);
+  if (/https?:|www\.|\b[\w-]+\.(com|net|org|ru|info|xyz|top|link)\b/i.test(t)) refuser(400, 'N’écrivez pas de lien dans ce champ.', champ);
+  return t;
+}
+export const mesureValide = (nom) => typeof nom === 'string' && (nom === 'visite' || /^action:(compte|commande|reservation)$/.test(nom) || ['/suivi', '/table', ...Object.keys(ENTETES)].includes(nom.replace(/^page:/, '')) && nom.startsWith('page:'));
 
 // ---------- Carte et menus ----------
 export const appliquerCarte = (reglage) => PLATS.map((p) => {

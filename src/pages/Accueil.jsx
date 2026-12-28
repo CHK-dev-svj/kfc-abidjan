@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { lazy, Suspense } from 'preact/compat';
 import Vitrine from '../stage/Vitrine.jsx';
-import Coque, { Marque, Lien } from '../components/Coque.jsx';
+import Coque, { Lien } from '../components/Coque.jsx';
 import Optin from '../components/Optin.jsx';
+import Pied from '../components/Pied.jsx';
 import { api, prix, km, calme, aller } from '../lib/api.js';
 import { QUARTIERS } from '../lib/quartiers.js';
 import { Icone } from '../lib/icones.jsx';
 import { Photo, Coeur, Suiveur } from '../lib/gestes.jsx';
-import { BASE, lien } from '../lib/base.js';
+import { BASE } from '../lib/base.js';
 const Carte = lazy(() => import('../components/Carte.jsx'));
 
 function Tuile({ p, surAjout }) {
@@ -43,7 +44,7 @@ function Zone({ restaurants }) {
 
 export default function Accueil() {
   const [merci, setMerci] = useState('');
-  useEffect(() => { document.title = 'KFC Abidjan'; const t = setTimeout(() => { import('./Catalogues.jsx'); import('./Compte.jsx'); }, 2500); return () => clearTimeout(t); }, []);
+  useEffect(() => { const t = setTimeout(() => { import('./Catalogues.jsx'); import('./Compte.jsx'); }, 2500); return () => clearTimeout(t); }, []);
   const versListe = (id) => { const e = document.getElementById(`plat-${id}`); e?.scrollIntoView({ block: 'center', behavior: calme() ? 'auto' : 'smooth' }); e?.querySelector('button').focus({ preventScroll: true }); };
   return (
     <Coque flotte scene="plat" liens={[['#carte', 'La carte'], ['#livraison', 'Livraison'], ['/reservation', 'Réserver une table'], ['#restaurants', 'Restaurants']]}>
@@ -70,7 +71,7 @@ export default function Accueil() {
           <div><h2>Nos offres sur votre téléphone</h2><p>Laissez votre numéro pour recevoir les promotions par WhatsApp ou SMS.</p></div>
           {merci ? <p class="merci" role="status">C’est noté, {merci}. À très vite.</p> : <Optin prefixe="f" offresSeules bouton="Recevoir les offres" surFini={(r) => setMerci(r.prenom)} />}
         </section>
-        <footer class="pied"><Marque /><p>Vos données servent à livrer votre commande et à garder votre table. Pour les offres, vous pouvez retirer votre accord depuis la page de suivi.</p><nav aria-label="Équipe"><a href={lien('/livreur')}>Espace livreur</a><a href={lien('/cuisine')}>Espace cuisine</a></nav></footer>
+        <Pied />
       </>}
     </Coque>
   );

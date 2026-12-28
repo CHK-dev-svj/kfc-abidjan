@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS equipe(jeton TEXT PRIMARY KEY, role TEXT NOT NULL, li
 CREATE TABLE IF NOT EXISTS commandes(id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL, cle TEXT UNIQUE NOT NULL, client_id INTEGER NOT NULL REFERENCES clients(id), prenom TEXT NOT NULL, tel TEXT NOT NULL, statut TEXT NOT NULL, lignes TEXT NOT NULL, sous_total INTEGER NOT NULL, frais INTEGER NOT NULL, total INTEGER NOT NULL, paiement TEXT NOT NULL, monnaie INTEGER, lat REAL NOT NULL, lng REAL NOT NULL, repere TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', restaurant_id TEXT NOT NULL, trajet TEXT NOT NULL, distance REAL NOT NULL, duree REAL NOT NULL, code TEXT NOT NULL, essais INTEGER NOT NULL DEFAULT 0, livreur_id TEXT REFERENCES livreurs(id), histo TEXT NOT NULL, cree INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL, cle TEXT UNIQUE NOT NULL, client_id INTEGER NOT NULL REFERENCES clients(id), prenom TEXT NOT NULL, tel TEXT NOT NULL, statut TEXT NOT NULL, restaurant_id TEXT NOT NULL, debut INTEGER NOT NULL, personnes INTEGER NOT NULL, formules TEXT NOT NULL, total INTEGER NOT NULL, placement TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', code TEXT NOT NULL, cree INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS reservations_debut ON reservations(restaurant_id, debut);
+CREATE TABLE IF NOT EXISTS mesures(jour TEXT NOT NULL, nom TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(jour, nom));
 CREATE TABLE IF NOT EXISTS carte(plat_id TEXT PRIMARY KEY, prix TEXT NOT NULL DEFAULT '{}', dispo INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS reglages(cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);
 `);
@@ -46,5 +47,14 @@ export function verifierCode(code) {
   return trouve;
 }
 export const fichierCodes = existsSync(`${dossier}/codes-equipe.txt`) ? `${dossier}/codes-equipe.txt` : null;
+// Durées annoncées dans la politique de confidentialité : 12 mois, 24 mois, 13 mois.
+export function purger(t = Date.now()) {
+  const an = t - 365 * 864e5, deux = t - 730 * 864e5;
+  db.prepare("UPDATE commandes SET prenom='', tel='', repere='', note='', trajet='[]', lat=0, lng=0 WHERE cree<? AND tel<>''").run(an);
+  db.prepare("UPDATE reservations SET prenom='', tel='', note='' WHERE debut<? AND tel<>''").run(an);
+  const vieux = db.prepare("SELECT id FROM clients c WHERE cree<? AND tel NOT LIKE 'efface-%' AND NOT EXISTS(SELECT 1 FROM commandes WHERE client_id=c.id AND cree>=?) AND NOT EXISTS(SELECT 1 FROM reservations WHERE client_id=c.id AND cree>=?)").all(deux, deux, deux);
+  for (const { id } of vieux) { db.prepare('DELETE FROM sessions WHERE client_id=?').run(id); db.prepare("UPDATE clients SET prenom='', tel='efface-'||id, offres=0, offres_le=NULL WHERE id=?").run(id); }
+  db.prepare('DELETE FROM mesures WHERE jour<?').run(new Date(t - 396 * 864e5).toISOString().slice(0, 10));
+}
 export const reglage = (cle, def) => db.prepare('SELECT valeur FROM reglages WHERE cle=?').get(cle)?.valeur ?? def;
 export const regler = (cle, v) => db.prepare('INSERT INTO reglages VALUES(?,?) ON CONFLICT(cle) DO UPDATE SET valeur=excluded.valeur').run(cle, String(v));

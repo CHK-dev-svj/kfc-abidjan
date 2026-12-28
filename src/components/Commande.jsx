@@ -6,6 +6,8 @@ import { QUARTIERS } from '../lib/quartiers.js';
 import { api, prix, km, tel, aller, PAIEMENTS } from '../lib/api.js';
 import { panier, client, lieu, suivis, detailler } from '../lib/panier.js';
 import { Icone } from '../lib/icones.jsx';
+import { lien } from '../lib/base.js';
+import { compterAction } from '../lib/mesure.js';
 import { BoutonBarre, useBarre, Bouton } from '../lib/gestes.jsx';
 const Carte = lazy(() => import('./Carte.jsx'));
 
@@ -45,7 +47,7 @@ export default function Commande({ plats, ouvert, fermer }) {
     ev.preventDefault(); if (barre.occupe) return; setErr({});
     try {
       const r = await barre.lancer(() => api('commandes', { jeton: client.lire().jeton, cle: cle.current, lignes: lignes.map(({ id, choix, qte }) => ({ id, choix, qte })), lat: pos.lat, lng: pos.lng, repere, note, paiement: paie, monnaie }));
-      barre.remettre();
+      barre.remettre(); compterAction('commande');
       cle.current = cleUnique(); panier.poser([]); suivis.poser((s) => [{ token: r.token, le: Date.now() }, ...s].slice(0, 10)); fermer(); aller(`/suivi/${r.token}`);
     } catch (x) {
       if (x.champ === 'optin') { client.poser(null); setE(0); } else if (x.champ === 'lieu' || x.champ === 'repere') setE(1);
@@ -102,6 +104,7 @@ export default function Commande({ plats, ouvert, fermer }) {
             <p class="total"><span>Total</span><b>{prix(totalFinal)}</b></p>
             {err.tout && <p class="erreur" role="alert">{err.tout}</p>}
             <BoutonBarre etat={barre.etat} fait="Commande envoyée" disabled={!lignes.length}>Confirmer la commande</BoutonBarre>
+            <p class="mentions">En confirmant, vous acceptez les <a href={lien('/conditions')} target="_blank">conditions générales</a>.</p>
           </div>
         </form>)}
     </Boite>

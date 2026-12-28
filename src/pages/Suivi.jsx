@@ -16,7 +16,7 @@ export const nomResto = (c) => c.restaurant?.nom;
 export default function Suivi({ token }) {
   const [c, setC] = useState(null), [err, setErr] = useState(''), [lien, setLien] = useState(true), [msg, setMsg] = useState('');
   useEffect(() => {
-    document.title = 'Ma commande, KFC Abidjan'; let stop = () => {};
+    let stop = () => {};
     api(`commandes/${token}`).then((x) => { setC(x); stop = ecouter(`commandes/${token}/flux`, setC, setLien); }).catch((e) => setErr(e.message));
     return () => stop();
   }, [token]);

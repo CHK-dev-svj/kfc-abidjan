@@ -6,7 +6,7 @@ import * as R from '../../server/regles.mjs';
 
 export const CODES = { cuisine: '111111', livreur: '222222' };
 const CLE = 'kfc.demo', bus = new EventTarget();
-const vide = () => ({ n: 0, clients: [], sessions: [], commandes: [], tables: [], carte: {}, ouvert: true, equipe: {}, livreurs: LIVREURS.map((l) => ({ ...l, actif: 0, lat: null, lng: null, vu: null })) });
+const vide = () => ({ n: 0, clients: [], sessions: [], commandes: [], tables: [], carte: {}, mesures: [], ouvert: true, equipe: {}, livreurs: LIVREURS.map((l) => ({ ...l, actif: 0, lat: null, lng: null, vu: null })) });
 const lire = () => { try { return { ...vide(), ...JSON.parse(localStorage.getItem(CLE)) }; } catch { return vide(); } };
 const changer = (f) => { const e = lire(), r = f(e); e.commandes = e.commandes.slice(-25); e.tables = e.tables.slice(-40); localStorage.setItem(CLE, JSON.stringify(e)); bus.dispatchEvent(new Event('maj')); return r; };
 const hasard = (n, base = 36) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => (x % base).toString(base)).join('');
@@ -33,8 +33,11 @@ function etatEquipe(e, s) {
 
 const routes = {
   'GET carte': () => { const e = lire(), p = plats(e); return { plats: p, formules: R.calculerFormules(p), surPlace: SUR_PLACE, restaurants: RESTAURANTS, frais: FRAIS, ouvert: e.ouvert, demo: true }; },
+  'GET formulaire': () => ({ sceau: 'demo' }),
+  'POST mesure': ({ nom }) => { if (!R.mesureValide(nom)) refus(400, 'Mesure inconnue.'); return changer((e) => { const jour = new Date().toISOString().slice(0, 10), l = e.mesures.find((x) => x.jour === jour && x.nom === nom); if (l) l.n++; else e.mesures.push({ jour, nom, n: 1 }); return { ok: true }; }); },
+  'GET equipe/audience': (b, _, q, role) => { const e = lire(); session(e, role); return { lignes: e.mesures }; },
   'POST optin': (b) => changer((e) => {
-    const prenom = R.texte(b.prenom, 40), tel = R.telephone(b.tel); if (prenom.length < 2) refus(400, 'Entrez votre prénom.', 'prenom');
+    if (b.site_web) refus(400, 'Envoi refusé.'); const prenom = R.prenomValide(b.prenom), tel = R.telephone(b.tel);
     let c = e.clients.find((x) => x.tel === tel); if (!c) e.clients.push(c = { id: ++e.n, prenom, tel, offres: false, cree: Date.now() });
     if (b.offres === true && !c.offres) { c.offres = true; c.offres_le = Date.now(); }
     const jeton = hasard(24); e.sessions.push({ jeton, client: c.id, prenom }); return { jeton, prenom, tel };
@@ -44,11 +47,11 @@ const routes = {
     const e = lire(), s = e.sessions.find((x) => x.jeton === b.jeton), c = e.clients.find((x) => x.id === s?.client);
     if (!e.ouvert) refus(409, 'Les commandes sont en pause. Réessayez dans quelques minutes.'); if (!c) refus(401, 'Inscrivez-vous pour commander.', 'optin');
     const deja = e.commandes.find((x) => x.cle === b.cle); if (deja) return { token: deja.token };
-    const lignes = R.verifierLignes(b.lignes, plats(e)), pos = R.position(b), repere = R.texte(b.repere, 200);
+    const lignes = R.verifierLignes(b.lignes, plats(e)), pos = R.position(b), repere = R.sansLien(b.repere, 200, 'repere');
     if (repere.length < 4) refus(400, 'Donnez un repère au livreur : immeuble, pharmacie, portail…', 'repere'); if (!PAIEMENTS.includes(b.paiement)) refus(400, 'Choisissez un moyen de paiement.', 'paiement');
     const d = await devis(pos); if (!d.servi) refus(409, 'Cette adresse est hors de notre zone de livraison.', 'lieu');
     const sous_total = lignes.reduce((t, l) => t + l.prix * l.qte, 0), total = sous_total + d.frais, token = hasard(24), t = Date.now();
-    changer((x) => x.commandes.push({ id: ++x.n, token, cle: b.cle, client_id: c.id, prenom: s.prenom, tel: c.tel, statut: 'nouvelle', lignes, sous_total, frais: d.frais, total, paiement: b.paiement, monnaie: R.monnaieValide(b, total), ...pos, repere, note: R.texte(b.note, 200), restaurant_id: d.restaurant.id, trajet: d.trajet.points, distance: d.trajet.distance, duree: d.trajet.duree, code: hasard(4, 10), essais: 0, livreur_id: null, histo: [{ statut: 'nouvelle', le: t }], cree: t }));
+    changer((x) => x.commandes.push({ id: ++x.n, token, cle: b.cle, client_id: c.id, prenom: s.prenom, tel: c.tel, statut: 'nouvelle', lignes, sous_total, frais: d.frais, total, paiement: b.paiement, monnaie: R.monnaieValide(b, total), ...pos, repere, note: R.sansLien(b.note, 200, 'note'), restaurant_id: d.restaurant.id, trajet: d.trajet.points, distance: d.trajet.distance, duree: d.trajet.duree, code: hasard(4, 10), essais: 0, livreur_id: null, histo: [{ statut: 'nouvelle', le: t }], cree: t }));
     return { token };
   },
   'GET commandes/:t': (b, [t]) => { const e = lire(); return vueClient(e, commande(e, t)); },
@@ -60,7 +63,7 @@ const routes = {
     const deja = e.tables.find((x) => x.cle === b.cle); if (deja) return { token: deja.token };
     const { r, n, choisies } = R.verifierReservation(b, (id) => R.calculerCreneaux(prises(e, id), R.texte(b.date, 10), t), R.calculerFormules(plats(e)));
     if (e.tables.filter((x) => x.client_id === c.id && x.statut === 'confirmee' && x.debut > t).length >= SUR_PLACE.parNumero) refus(409, `Ce numéro a déjà ${SUR_PLACE.parNumero} réservations à venir. Annulez-en une pour continuer.`);
-    const token = hasard(24); e.tables.push({ id: ++e.n, token, cle: b.cle, client_id: c.id, prenom: s.prenom, tel: c.tel, statut: 'confirmee', restaurant_id: r.id, debut: R.instant(b.date, b.heure), personnes: n, formules: choisies, total: choisies.reduce((x, y) => x + y.prix * y.qte, 0), placement: b.placement, note: R.texte(b.note, 200), code: hasard(4, 10), cree: t }); return { token };
+    const token = hasard(24); e.tables.push({ id: ++e.n, token, cle: b.cle, client_id: c.id, prenom: s.prenom, tel: c.tel, statut: 'confirmee', restaurant_id: r.id, debut: R.instant(b.date, b.heure), personnes: n, formules: choisies, total: choisies.reduce((x, y) => x + y.prix * y.qte, 0), placement: b.placement, note: R.sansLien(b.note, 200, 'note'), code: hasard(4, 10), cree: t }); return { token };
   }),
   'GET reservations/:t': (b, [t]) => vueTable(table(lire(), t)),
   'POST reservations/:t/annuler': (b, [t]) => changer((e) => { const r = table(e, t); if (r.statut !== 'confirmee' || r.debut < Date.now()) refus(409, 'Cette réservation ne peut plus être annulée ici. Voyez avec le restaurant.'); r.statut = 'annulee'; return vueTable(r); }),

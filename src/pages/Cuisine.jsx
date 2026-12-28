@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import Connexion, { useEquipe } from '../components/Connexion.jsx';
 import Carte from '../components/Carte.jsx';
 import TablesCuisine from '../components/TablesCuisine.jsx';
+import Audience from '../components/Audience.jsx';
 import { api, prix, heure, tel, nomPaiement } from '../lib/api.js';
 import { Marque } from '../components/Coque.jsx';
 import { Icone } from '../lib/icones.jsx';
@@ -36,7 +37,7 @@ export default function Cuisine() {
     };
     addEventListener('keydown', fleches); return () => removeEventListener('keydown', fleches);
   }, []);
-  useEffect(() => { document.title = 'Cuisine, KFC Abidjan'; const t = setInterval(() => tic((x) => x + 1), 30000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => tic((x) => x + 1), 30000); return () => clearInterval(t); }, []);
   useEffect(() => { if (!etat) return; const n = [...etat.commandes.filter((c) => c.statut === 'nouvelle').map((c) => c.id), ...etat.tables.map((t) => `t${t.id}`)]; if (vues.current && n.some((i) => !vues.current.has(i))) sonner(); vues.current = new Set([...(vues.current || []), ...n]); }, [etat]);
   useEffect(() => { if (onglet === 'carte') api('carte').then((r) => setPlats(r.plats)); }, [onglet]);
   if (etat === undefined) return <div class="attente" role="status">Chargement…</div>;
@@ -47,7 +48,7 @@ export default function Cuisine() {
   return (
     <main class="cuisine">
       <header><Marque />
-        <Onglets libelle="Cuisine" actif={onglet} items={[['commandes', 'Commandes'], ['tables', `Réservations${aVenir ? ` (${aVenir})` : ''}`], ['livreurs', 'Livreurs'], ['carte', 'Carte et prix'], ['inscrits', 'Inscrits']].map(([id, nom]) => ({ id, nom, faire: () => setOnglet(id) }))} />
+        <Onglets libelle="Cuisine" actif={onglet} items={[['commandes', 'Commandes'], ['tables', `Réservations${aVenir ? ` (${aVenir})` : ''}`], ['livreurs', 'Livreurs'], ['carte', 'Carte et prix'], ['inscrits', 'Inscrits'], ['audience', 'Audience']].map(([id, nom]) => ({ id, nom, faire: () => setOnglet(id) }))} />
         <Bascule actif={etat.ouvert} surChange={(v) => api('equipe/ouvert', { ouvert: v }).catch((x) => setMsg(x.message))}>{etat.ouvert ? 'Commandes ouvertes' : 'Commandes en pause'}</Bascule>
         <button class="rond" onClick={quitter} aria-label="Se déconnecter"><Icone n="power" /></button></header>
       {(!lien || msg) && <p class="horsligne" role="status">{lien ? msg : 'Connexion perdue. Nouvelle tentative…'}</p>}
@@ -74,6 +75,8 @@ export default function Cuisine() {
         <ul>{etat.livreurs.map((l) => <li key={l.id}><Icone n="moped" t={24} /><div><b>{l.nom}</b><span>{l.actif ? l.vu ? `En service, vu à ${heure(l.vu)}` : 'En service, position inconnue' : 'Hors service'}</span></div></li>)}</ul></div>}
 
       {onglet === 'carte' && <section class="reglages"><h2>Carte et prix</h2><p>Les prix « à confirmer » sont provisoires : corrigez-les puis enregistrez.</p>{plats && <ul>{plats.map((p) => <Prix key={p.id} p={p} maj={setPlats} />)}</ul>}</section>}
+
+      {onglet === 'audience' && <Audience />}
 
       {onglet === 'inscrits' && <section class="reglages"><h2>{etat.inscrits.o || 0} client{(etat.inscrits.o || 0) > 1 ? 's' : ''} accepte{(etat.inscrits.o || 0) > 1 ? 'nt' : ''} les offres</h2><p>Sur {etat.inscrits.n} inscrit{etat.inscrits.n > 1 ? 's' : ''}. Le fichier ne contient que ceux qui ont coché la case, avec la date de leur accord.</p><Bouton as="a" href={DEMO ? undefined : '/api/equipe/inscrits.csv?r=cuisine'} role={DEMO ? 'button' : undefined} tabIndex={0} onClick={import.meta.env.VITE_DEMO === '1' ? async () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([(await import('../demo/serveur.js')).csv()], { type: 'text/csv' })); a.download = 'inscrits-offres.csv'; a.click(); } : undefined} download><Icone n="download-simple" /> Télécharger la liste</Bouton></section>}
     </main>

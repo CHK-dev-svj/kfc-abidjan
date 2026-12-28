@@ -13,6 +13,7 @@ export const client = magasin('kfc.client', null);
 export const lieu = magasin('kfc.lieu', null);
 export const suivis = magasin('kfc.suivis', []);
 export const tables = magasin('kfc.tables', []);
+export const consentement = magasin('kfc.consentement', null);
 export const favoris = magasin('kfc.favoris', []);
 export const brouillon = magasin('kfc.table', {});
 

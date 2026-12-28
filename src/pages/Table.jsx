@@ -23,7 +23,7 @@ function agenda(r) {
 export default function Table({ token }) {
   const [r, setR] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState(''), [lien, setLien] = useState(true), [, tic] = useState(0);
   useEffect(() => {
-    document.title = 'Ma table, KFC Abidjan'; let stop = () => {}, la = true;
+    let stop = () => {}, la = true;
     api(`reservations/${token}`).then((x) => { if (!la) return; setR(x); stop = ecouter(`reservations/${token}/flux`, setR, setLien); }).catch((e) => la && setErr(e.message));
     const t = setInterval(() => tic((x) => x + 1), 30000); return () => { la = false; stop(); clearInterval(t); };
   }, [token]);

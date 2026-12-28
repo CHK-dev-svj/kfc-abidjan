@@ -45,7 +45,13 @@ npm start
 ```
 Réglages : `PORT`, `HOST=0.0.0.0`, `HTTPS=1` et `PROXY=1` (derrière un serveur avec certificat), `DATA_DIR`, `OSRM_URL`.
 
+- `SITE_URL=https://votre-domaine.ci/` au moment de `npm run build` : active le sitemap, les adresses officielles et l'image d'aperçu sur les réseaux.
+- `HTTPS=1` et `PROXY=1` au moment de `npm start` : renvoie toute visite http vers https.
+
+Les titres et descriptions sont dans `src/lib/entetes.js`. L'audience se lit dans `/cuisine`, onglet « Audience » : elle ne compte que les visiteurs qui ont accepté.
+
 À prévoir avant l'ouverture au public :
+0. Compléter `src/lib/editeur.js` (raison sociale, adresse, contact, registre du commerce, ARTCI) et faire relire les pages légales par un juriste.
 1. Un hébergement Node 24 ou plus, avec HTTPS. Sans HTTPS, les téléphones refusent le GPS.
 2. Un service d'itinéraire à vous (`OSRM_URL`) : le serveur public utilisé ici est réservé aux essais.
 3. La vérification du numéro par SMS et l'envoi des offres WhatsApp, avec un compte chez un opérateur.

@@ -33,7 +33,7 @@ export default function Livreur() {
   const dernier = useRef(0), roule = useRef(null);
   const actif = !!etat?.moi?.actif, mienne = etat?.commandes.filter((c) => c.livreur?.id === etat.moi.id) || [], libres = etat?.commandes.filter((c) => !c.livreur) || [];
   const c = mienne.find((x) => x.statut === 'route') || mienne[0];
-  useEffect(() => { document.title = 'Livreur, KFC Abidjan'; return () => clearInterval(roule.current); }, []);
+  useEffect(() => { return () => clearInterval(roule.current); }, []);
   useEffect(() => {
     if (!actif || simule) return;
     if (!navigator.geolocation) return setGps('Cet appareil n’a pas de GPS.');
