@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://chk-dev-svj.github.io/kfc-abidjan/sitemap.xml
