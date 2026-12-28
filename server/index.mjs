@@ -16,8 +16,8 @@ const HOST = process.env.HOST || 'localhost';
 
 // ---------- Limites d'appels ----------
 const seaux = new Map();
-// Derrière un serveur HTTPS (PROXY=1), l'adresse du client est la dernière ajoutée par ce serveur.
-const adresse = (req) => (process.env.PROXY === '1' && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
+// Derrière un serveur HTTPS (PROXY=1) : l'adresse donnée par Cloudflare si elle existe (cas de Render), sinon la dernière ajoutée.
+const adresse = (req) => (process.env.PROXY === '1' && (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']?.split(',').at(-1).trim())) || req.socket.remoteAddress;
 // Les opérateurs mobiles partagent une adresse entre des milliers de clients :
 // les limites par adresse sont larges, les limites serrées se comptent par compte (qui).
 function limiter(req, nom, max, ms, qui = adresse(req)) {
@@ -42,6 +42,24 @@ function verifierSceau(b) {
 }
 setInterval(() => { for (const [k, t] of utilises) if (Date.now() - t > 432e5) utilises.delete(k); }, 36e5).unref();
 purger(); setInterval(() => purger(), 864e5).unref();
+
+// ---------- Porte de la version de test ----------
+// ACCES_TEST=mot-de-passe : tout le site est fermé, sauf aux personnes qui ont ce mot de passe.
+const ACCES = (process.env.ACCES_TEST || '').trim(), PASSE = ACCES && signer(`acces:${ACCES}`);
+const memeTexte = (a, b) => { const x = createHmac('sha256', SECRET).update(a).digest(), y = createHmac('sha256', SECRET).update(b).digest(); return timingSafeEqual(x, y); };
+const porteOuverte = (req) => !ACCES || memeTexte(/(?:^|;\s*)acces=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || '', PASSE);
+const pagePorte = (faux) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Accès réservé</title><link rel="icon" href="/favicon.svg"><style>*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#e4002b;color:#fff;font:17px/1.5 system-ui,sans-serif}form{width:min(420px,100%);display:grid;gap:16px}h1{margin:0;font-size:2.2rem;line-height:1.05}p{margin:0}label{font-weight:600}input,button{width:100%;min-height:54px;border:0;border-radius:12px;font:inherit;padding:0 18px}input{background:#fff;color:#21080d}button{background:#3d0510;color:#fff;font-weight:650;cursor:pointer}:focus-visible{outline:3px solid #fff;outline-offset:3px}</style></head><body><form method="post" action="/acces"><h1>Version de test</h1><p>Ce site est en préparation. Entrez le mot de passe reçu de l’équipe.</p>${faux ? '<p role="alert"><b>Mot de passe incorrect.</b></p>' : ''}<label for="p">Mot de passe</label><input id="p" name="p" type="password" autocomplete="current-password" required autofocus><button>Entrer</button></form></body></html>`;
+async function porte(req, res, pathname) {
+  res.setHeader('X-Robots-Tag', 'noindex'); res.setHeader('Cache-Control', 'no-store');
+  if (pathname === '/acces' && req.method === 'POST') {
+    limiter(req, 'acces', 20, 6e5); limiter(req, 'acces-tous', 300, 6e5, 'tous');
+    let t = ''; for await (const m of req) { t += m; if (t.length > 2000) refuser(413, 'Demande trop longue.'); }
+    if (memeTexte((new URLSearchParams(t).get('p') || '').trim(), ACCES)) { res.writeHead(303, { Location: '/', 'Set-Cookie': `acces=${PASSE}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${process.env.HTTPS === '1' ? '; Secure' : ''}` }).end(); return; }
+    res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }).end(pagePorte(true)); return;
+  }
+  if (pathname.startsWith('/api/')) refuser(401, 'Version de test : entrez d’abord le mot de passe.');
+  res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }).end(pagePorte(false));
+}
 
 // ---------- Carte ----------
 function carte() {
@@ -258,7 +276,7 @@ const routes = {
   },
 
   async 'POST /api/equipe/connexion'(req, res) {
-    limiter(req, 'connexion', 8, 3e5);
+    limiter(req, 'connexion', 8, 3e5); limiter(req, 'connexion-tous', 120, 6e5, 'tous');
     const code = texte((await corps(req)).code, 20).replace(/\s/g, '');
     const a = verifierCode(code);
     if (!a) refuser(401, 'Code incorrect. Demandez-le au responsable.', 'code');
@@ -374,11 +392,16 @@ serveur.on('request', async (req, res) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   // HTTPS=1 : toute visite en http est renvoyée vers https, et le navigateur s'en souvient un an.
   if (process.env.HTTPS === '1') {
-    const proto = process.env.PROXY === '1' ? req.headers['x-forwarded-proto']?.split(',').at(-1).trim() : 'https', hote = process.env.SITE_URL ? new URL(process.env.SITE_URL).host : /^[\w.-]+(:\d+)?$/.exec(req.headers.host || '')?.[0];
-    if (proto === 'http' && hote) { res.writeHead(308, { Location: `https://${hote}${req.url}` }).end(); return; }
+    const protos = process.env.PROXY === '1' ? (req.headers['x-forwarded-proto'] || 'https').split(',').map((x) => x.trim()) : ['https'], hote = process.env.SITE_URL || process.env.RENDER_EXTERNAL_URL ? new URL(process.env.SITE_URL || process.env.RENDER_EXTERNAL_URL).host : /^[\w.-]+(:\d+)?$/.exec(req.headers.host || '')?.[0];
+    // Un seul « https » dans la chaîne suffit : sinon la redirection tournerait en boucle.
+    if (!protos.includes('https') && hote && pathname !== '/sante') { res.writeHead(308, { Location: `https://${hote}${req.url}` }).end(); return; }
     res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   }
   try {
+    if (pathname === '/sante') { db.prepare('SELECT 1').get(); res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return; }
+    if (ACCES) res.setHeader('X-Robots-Tag', 'noindex');
+    if (!porteOuverte(req) && pathname !== '/favicon.svg') return await porte(req, res, pathname);
+    if (pathname === '/acces') { res.writeHead(303, { Location: '/' }).end(); return; }
     if (!pathname.startsWith('/api/')) return vite ? vite.middlewares(req, res) : await fichier(req, res, pathname);
     for (const r of table) {
       const m = r.m === req.method && r.re.exec(pathname);
@@ -395,6 +418,8 @@ serveur.on('request', async (req, res) => {
     res.end(JSON.stringify({ erreur: e instanceof Refus ? e.message : 'Une erreur est survenue. Réessayez.', champ: e.champ }));
   }
 });
+// Arrêt demandé par l'hébergeur : la base est fermée proprement.
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { try { db.close(); } catch { /* déjà fermée */ } process.exit(0); });
 serveur.listen(PORT, HOST, () => {
   console.log(`KFC Abidjan : http://localhost:${PORT}${DEMO ? '  (mode démo)' : ''}`);
   if (fichierCodes) console.log(`Codes de l'équipe : ${fichierCodes}`);

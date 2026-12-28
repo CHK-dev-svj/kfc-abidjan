@@ -1,0 +1,40 @@
+# Installation chez Render : https://dashboard.render.com/select-repo?type=blueprint
+#
+# VERSION DE TEST (gratuite) : le service s'endort après 15 minutes sans visite,
+# et les commandes de test sont alors effacées.
+#
+# OUVERTURE AU PUBLIC : remplacer « plan: free » par « plan: 0.5c-512mb », enlever les # du bloc
+# « disk » et de DATA_DIR, puis supprimer ACCES_TEST et DEMO dans les réglages du service.
+services:
+  - type: web
+    name: kfc-abidjan
+    runtime: node
+    region: frankfurt
+    plan: free
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /sante
+    # disk:
+    #   name: donnees
+    #   mountPath: /donnees
+    #   sizeGB: 1
+    envVars:
+      # - key: DATA_DIR
+      #   value: /donnees
+      - key: HOST
+        value: 0.0.0.0
+      - key: HTTPS
+        value: "1"
+      - key: PROXY
+        value: "1"
+      - key: DEMO # bouton du livreur qui roule tout seul
+        value: "1"
+      - key: ACCES_TEST # mot de passe pour entrer sur le site
+        sync: false
+      - key: CODE_CUISINE # 8 chiffres
+        sync: false
+      - key: CODE_L1 # 8 chiffres, livreur 1
+        sync: false
+      - key: CODE_L2 # 8 chiffres, livreur 2
+        sync: false

@@ -38,6 +38,17 @@ Pour repartir d'une base vide : arrêter le serveur, supprimer le dossier `data`
 ## Les dix transitions
 Elles sont dans `src/lib/gestes.jsx` et `src/gestes.css` : interrupteur écrasé, maintenir pour confirmer, bouton magnétique, onglet glissant, chargement qui passe le relais, bouton qui devient une barre, menu qui sait d'où il vient, recherche qui s'ouvre, inclinaison selon la vitesse, cœur liquide. Elles s'arrêtent si l'appareil demande moins d'animations.
 
+## Héberger chez Render
+`render.yaml` décrit toute l'installation. Ouvrir https://render.com/deploy?repo=https://github.com/CHK-dev-svj/kfc-abidjan et remplir :
+
+| Réglage | Quoi mettre |
+|---|---|
+| `ACCES_TEST` | Le mot de passe pour entrer sur le site de test |
+| `CODE_CUISINE`, `CODE_L1`, `CODE_L2` | Trois codes différents de 8 chiffres : cuisine, livreur 1, livreur 2 |
+
+Changer un code dans les réglages déconnecte les appareils qui utilisaient l'ancien.
+La version gratuite s'endort après 15 minutes sans visite et perd alors ses commandes : elle ne sert qu'aux tests. Pour ouvrir au public, suivre les notes en tête de `render.yaml` (formule payante et disque), puis supprimer `ACCES_TEST` et `DEMO`.
+
 ## Mettre en ligne
 ```
 npm run build

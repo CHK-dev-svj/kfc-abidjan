@@ -27,7 +27,19 @@ const hacher = (code, sel) => scryptSync(code, sel, 32).toString('hex');
 
 for (const l of LIVREURS) db.prepare('INSERT OR IGNORE INTO livreurs(id,nom,tel) VALUES(?,?,?)').run(l.id, l.nom, l.tel);
 
-// Premier démarrage : un code d'accès aléatoire par personne, écrit dans un fichier local.
+// Chez un hébergeur, les codes viennent des réglages (CODE_CUISINE, CODE_L1, CODE_L2) et changent avec eux.
+const fixes = [['cuisine', 'cuisine', null, 'CODE_CUISINE'], ...LIVREURS.map((l) => [l.id, 'livreur', l.id, `CODE_${l.id.toUpperCase()}`])].filter(([, , , v]) => process.env[v]);
+if (new Set(fixes.map(([, , , v]) => process.env[v].trim())).size !== fixes.length) throw new Error('Chaque code d’équipe doit être différent.');
+for (const [id, role, livreur, v] of fixes) {
+  const code = process.env[v].trim(), sel = randomBytes(16).toString('hex');
+  if (!/^\d{8}$/.test(code)) throw new Error(`${v} doit contenir exactement 8 chiffres.`);
+  const a = db.prepare('SELECT * FROM acces WHERE id=?').get(id);
+  if (a && hacher(code, a.sel) === a.hash) continue;
+  db.prepare('INSERT INTO acces VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sel=excluded.sel, hash=excluded.hash').run(id, role, livreur, sel, hacher(code, sel));
+  db.prepare('DELETE FROM equipe WHERE role=? AND livreur_id IS ?').run(role, livreur); // un code changé ferme les sessions ouvertes
+}
+
+// Premier démarrage sans ces réglages : un code aléatoire par personne, écrit dans un fichier local.
 if (!db.prepare('SELECT 1 FROM acces LIMIT 1').get()) {
   const lignes = ["Codes d'accès de l'équipe. Fichier local, à ne pas publier.", ''];
   const creer = (id, role, livreur, nom) => {

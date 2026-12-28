@@ -38,6 +38,6 @@ function pages({ site, demo, dossier }) {
 // « npm run build » : l'appli complète, servie par server/index.mjs.
 // « npm run demo »  : la démonstration sans serveur, pour GitHub Pages (dossier dist-demo).
 export default defineConfig(({ mode }) => {
-  const demo = mode === 'demo', brut = process.env.SITE_URL || loadEnv(mode, process.cwd(), '').SITE_URL, site = brut ? brut.replace(/\/*$/, '/') : '', dossier = demo ? 'dist-demo' : 'dist';
+  const demo = mode === 'demo', brut = process.env.SITE_URL || process.env.RENDER_EXTERNAL_URL || loadEnv(mode, process.cwd(), '').SITE_URL, site = brut ? brut.replace(/\/*$/, '/') : '', dossier = demo ? 'dist-demo' : 'dist';
   return { base: demo ? new URL(site).pathname : '/', plugins: [preact(), pages({ site, demo, dossier })], build: { target: 'es2022', chunkSizeWarningLimit: 1200, outDir: dossier } };
 });
