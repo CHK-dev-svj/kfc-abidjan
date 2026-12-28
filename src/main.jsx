@@ -13,6 +13,7 @@ import { cheminActuel } from './lib/base.js';
 import { entete, estConnue } from './lib/entetes.js';
 import { compterPage } from './lib/mesure.js';
 import Bandeau from './components/Bandeau.jsx';
+import BandeauTest from './components/BandeauTest.jsx';
 
 const pages = [
   [/^\/compte$/, () => import('./pages/Compte.jsx')],
@@ -46,4 +47,4 @@ function Appli() {
   return C ? <C key={type.startsWith('^\\/catalogue\\/') ? type : chemin} token={trouve[0].exec(chemin)?.[1]} /> : <div class="attente" role="status">Chargement…</div>;
 }
 aimanter();
-render(<><Appli /><Bandeau /></>, document.getElementById('app'));
+render(<><BandeauTest /><Appli /><Bandeau /></>, document.getElementById('app'));

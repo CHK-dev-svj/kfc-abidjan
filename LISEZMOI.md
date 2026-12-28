@@ -43,7 +43,7 @@ Elles sont dans `src/lib/gestes.jsx` et `src/gestes.css` : interrupteur écrasé
 
 | Réglage | Quoi mettre |
 |---|---|
-| `ACCES_TEST` | Le mot de passe pour entrer sur le site de test |
+| `ACCES_TEST` | Facultatif. Vide : le site est visible avec un bandeau « Site en test », et seuls les téléphones invités depuis la cuisine peuvent commander. Rempli : ce mot de passe ferme tout le site |
 | `CODE_CUISINE`, `CODE_L1`, `CODE_L2` | Trois codes différents de 8 chiffres : cuisine, livreur 1, livreur 2 |
 
 Changer un code dans les réglages déconnecte les appareils qui utilisaient l'ancien.

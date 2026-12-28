@@ -14,7 +14,7 @@ export const Lien = ({ vers, teinte, children, ...p }) => <a href={lien(vers)} o
 export const Marque = () => <a class="marque" href={BASE} onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); cheminActuel() === '/' ? scrollTo({ top: 0, behavior: calme() ? 'auto' : 'smooth' }) : aller('/', 'var(--rouge)'); }}><span aria-hidden="true"><i /><i /><i /></span>KFC Abidjan{DEMO && <small class="demo-mot">démo</small>}</a>;
 
 let memoire = null, premiere = true;
-export const lireCarte = async () => (memoire ??= await api('carte'));
+export const lireCarte = async (frais) => (frais || !memoire ? (memoire = await api('carte')) : memoire);
 /** Cadre commun des pages client : barre du haut, panier et commande. children reçoit les données de la carte. */
 export default function Coque({ flotte, scene, liens, droite, sansPanier, class: cl, children }) {
   const [carte, setCarte] = useState(memoire), [err, setErr] = useState(''), [boite, setBoite] = useState(''), [haut, setHaut] = useState(true), [dit, setDit] = useState('');

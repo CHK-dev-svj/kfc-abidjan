@@ -3,6 +3,7 @@ import Connexion, { useEquipe } from '../components/Connexion.jsx';
 import Carte from '../components/Carte.jsx';
 import TablesCuisine from '../components/TablesCuisine.jsx';
 import Audience from '../components/Audience.jsx';
+import Invitation from '../components/Invitation.jsx';
 import { api, prix, heure, tel, nomPaiement } from '../lib/api.js';
 import { Marque } from '../components/Coque.jsx';
 import { Icone } from '../lib/icones.jsx';
@@ -54,6 +55,7 @@ export default function Cuisine() {
       {(!lien || msg) && <p class="horsligne" role="status">{lien ? msg : 'Connexion perdue. Nouvelle tentative…'}</p>}
 
       {onglet === 'commandes' && <>
+        {etat.invitation && <Invitation chemin={etat.invitation} />}
         <div class="cols" ref={zone}>{COLS.map(([s, n, vers, mot]) => { const l = etat.commandes.filter((c) => c.statut === s).reverse(); return (
           <section key={s}><h2>{n} <span>{l.length}</span></h2>
             {l.map((c) => { const age = Math.floor((Date.now() - c.cree) / 60000); return (

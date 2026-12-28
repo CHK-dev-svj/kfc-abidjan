@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { lien } from '../lib/base.js';
 import { compterAction } from '../lib/mesure.js';
+import { lireCarte, Lien } from './Coque.jsx';
 import { api, tel as beau } from '../lib/api.js';
 import { client } from '../lib/panier.js';
 import { Bascule, BoutonBarre, useBarre } from '../lib/gestes.jsx';
@@ -41,6 +42,10 @@ export default function Optin({ prefixe = 'o', bouton, surFini, offresSeules }) 
     try { const r = await barre.lancer(() => api('optin', { prenom, tel: num, offres, sceau: sceau.current, site_web: piege.current.value })); compterAction('compte'); client.poser(r); surFini(r); }
     catch (x) { if (x.champ === 'sceau') sceller(); setErr({ [['prenom', 'tel'].includes(x.champ) ? x.champ : 'tout']: x.message }); }
   };
+  // Pendant le test, un inconnu ne laisse ni son nom ni son numéro.
+  const [ferme, setFerme] = useState(false);
+  useEffect(() => { lireCarte(true).then((x) => setFerme(!!x.test && !x.testeur)).catch(() => {}); }, []);
+  if (ferme) return <div class="optin optin-ferme"><p><b>Ouverture bientôt.</b> Le site est en test : les commandes, les réservations et les inscriptions ne sont pas encore ouvertes.</p><Lien class="bouton" vers="/catalogues">Regarder les plats</Lien></div>;
   return (
     <form class="optin" ref={form} onSubmit={envoyer} noValidate>
       <ChampGeant id={`${prefixe}-prenom`} label="Votre prénom" valeur={prenom} taille={8} maxLength={20} autocomplete="given-name" autocapitalize="words" enterkeyhint="next" erreur={err.prenom} surChange={(i) => { setPrenom(i.value); setErr({ ...err, prenom: '' }); }} />

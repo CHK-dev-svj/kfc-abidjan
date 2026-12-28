@@ -19,3 +19,10 @@
   .barre .marque { font-size: 1rem; gap: 7px; } .marque i { width: 5px; } .barre { gap: 4px; } .barre-fin { gap: 0; }
   .achat { gap: 8px; } .achat .prix { font-size: 1.35rem; } .achat .prix small { font-size: .82rem; } .achat .rang { gap: 8px; } .achat .pas button { width: 30px; } .achat .bouton { padding: 0 14px; }
 }
+
+/* Site en test : le bandeau repousse toute la page de sa propre hauteur (--haut). */
+.bandeau-test { position: fixed; inset: 0 0 auto; z-index: 45; margin: 0; padding: 7px 14px; background: #ffd23f; color: #2a0a10; text-align: center; font-size: .92rem; line-height: 1.35; } .bandeau-test b { margin-right: 4px; }
+.en-test { scroll-padding-top: calc(71px + var(--haut, 34px)); } .en-test body { padding-top: var(--haut, 34px); } .en-test .barre { top: var(--haut, 34px); } .en-test .scene, .en-test .livreur { height: calc(100dvh - var(--haut, 34px)); } .en-test :is(.compte-page, .billet-page, .connexion, .cuisine, .attente) { min-height: calc(100dvh - var(--haut, 34px)); } .en-test .catalogue .onglets { top: calc(72px + var(--haut, 34px)); }
+@media (min-width: 861px) { .en-test :is(.suivi, .catalogues) { height: calc(100dvh - var(--haut, 34px)); } .en-test .resa-recap { top: calc(92px + var(--haut, 34px)); max-height: calc(100dvh - 112px - var(--haut, 34px)); } .en-test .billet-carte { top: var(--haut, 34px); height: calc(100dvh - var(--haut, 34px)); } }
+@media (max-width: 860px) { .en-test .menu-panneau { top: calc(68px + var(--haut, 34px)); } }
+.optin-ferme { font-size: 1.15rem; gap: 22px; } .optin-ferme p { max-width: 40ch; } .invitation { margin: 24px var(--cote) 0; padding: 22px 24px; background: #ffd23f; color: #2a0a10; border-radius: 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 32px; align-items: center; } .invitation h2 { font-size: 1.5rem; margin-bottom: 6px; } .invitation > div > p { max-width: 62ch; } .invitation .rang { flex-wrap: wrap; } .invitation > p { grid-column: 1 / -1; overflow-wrap: anywhere; } .invitation > p:empty { display: none; } @media (max-width: 860px) { .invitation { grid-template-columns: 1fr; } }

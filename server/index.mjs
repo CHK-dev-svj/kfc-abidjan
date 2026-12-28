@@ -31,7 +31,8 @@ setInterval(() => { const t = Date.now(); for (const [k, s] of seaux) if (t - s.
 // ---------- Anti-robots ----------
 // Un sceau daté et signé accompagne chaque formulaire : ni trop rapide, ni périmé, ni réutilisé.
 if (!reglage('secret')) regler('secret', jeton());
-const SECRET = reglage('secret'), utilises = new Map(), signer = (t) => createHmac('sha256', SECRET).update(t).digest('base64url');
+// SECRET vient des réglages de l'hébergeur s'il existe : les liens restent valables après un redémarrage.
+const SECRET = (process.env.SECRET || '').trim() || reglage('secret'), utilises = new Map(), signer = (t) => createHmac('sha256', SECRET).update(t).digest('base64url');
 const nouveauSceau = () => { const t = `${Date.now()}-${jeton().slice(0, 8)}`; return `${t}.${signer(t)}`; };
 function verifierSceau(b) {
   if (b.site_web) refuser(400, 'Envoi refusé.');
@@ -49,6 +50,15 @@ const ACCES = (process.env.ACCES_TEST || '').trim(), PASSE = ACCES && signer(`ac
 const memeTexte = (a, b) => { const x = createHmac('sha256', SECRET).update(a).digest(), y = createHmac('sha256', SECRET).update(b).digest(); return timingSafeEqual(x, y); };
 const porteOuverte = (req) => !ACCES || memeTexte(/(?:^|;\s*)acces=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || '', PASSE);
 const pagePorte = (faux) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Accès réservé</title><link rel="icon" href="/favicon.svg"><style>*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#e4002b;color:#fff;font:17px/1.5 system-ui,sans-serif}form{width:min(420px,100%);display:grid;gap:16px}h1{margin:0;font-size:2.2rem;line-height:1.05}p{margin:0}label{font-weight:600}input,button{width:100%;min-height:54px;border:0;border-radius:12px;font:inherit;padding:0 18px}input{background:#fff;color:#21080d}button{background:#3d0510;color:#fff;font-weight:650;cursor:pointer}:focus-visible{outline:3px solid #fff;outline-offset:3px}</style></head><body><form method="post" action="/acces"><h1>Version de test</h1><p>Ce site est en préparation. Entrez le mot de passe reçu de l’équipe.</p>${faux ? '<p role="alert"><b>Mot de passe incorrect.</b></p>' : ''}<label for="p">Mot de passe</label><input id="p" name="p" type="password" autocomplete="current-password" required autofocus><button>Entrer</button></form></body></html>`;
+// Site en test (DEMO=1) sans mot de passe : tout le monde regarde, mais seuls l'équipe et les téléphones invités commandent.
+const TEST = process.env.DEMO === '1' && !ACCES, INVITATION = signer('testeur');
+function peutTester(req) {
+  if (!TEST) return true;
+  const c = req.headers.cookie || '';
+  if (memeTexte(/(?:^|;\s*)testeur=([\w-]+)/.exec(c)?.[1] || '', INVITATION)) return true;
+  return [...c.matchAll(/(?:^|;\s*)equipe_\w+=([\w-]+)/g)].some((m) => db.prepare('SELECT 1 FROM equipe WHERE jeton=? AND expire>?').get(m[1], Date.now()));
+}
+const exigerTesteur = (req) => { if (!peutTester(req)) refuser(403, 'Site en test : les commandes et les réservations ne sont pas encore ouvertes.', 'test'); };
 async function porte(req, res, pathname) {
   res.setHeader('X-Robots-Tag', 'noindex'); res.setHeader('Cache-Control', 'no-store');
   if (pathname === '/acces' && req.method === 'POST') {
@@ -103,7 +113,7 @@ function commandesPour(s) {
   });
 }
 const etatEquipe = (s) => ({
-  commandes: commandesPour(s), ouvert: ouvert(), role: s.role, demo: DEMO, moi: livreur(s.livreur_id),
+  commandes: commandesPour(s), ouvert: ouvert(), role: s.role, demo: DEMO, moi: livreur(s.livreur_id), ...(TEST && s.role === 'cuisine' ? { invitation: `/?test=${INVITATION}` } : {}),
   ...(s.role === 'cuisine' ? { livreurs: db.prepare('SELECT id,nom,actif,lat,lng,vu FROM livreurs').all(), inscrits: db.prepare('SELECT COUNT(*) n, SUM(offres) o FROM clients').get(), tables: db.prepare('SELECT * FROM reservations WHERE debut>? ORDER BY debut LIMIT 400').all(Date.now() - 12 * 3600e3).map(vueTableEquipe) } : {}),
 });
 
@@ -158,7 +168,7 @@ function etape(c, statut, plus = {}) {
 
 // ---------- Routes ----------
 const routes = {
-  'GET /api/carte': () => ({ plats: carte(), formules: formules(), surPlace: SUR_PLACE, restaurants: RESTAURANTS, frais: FRAIS, ouvert: ouvert(), demo: DEMO }),
+  'GET /api/carte': (req) => ({ ...(TEST ? { test: true, testeur: peutTester(req) } : {}), plats: carte(), formules: formules(), surPlace: SUR_PLACE, restaurants: RESTAURANTS, frais: FRAIS, ouvert: ouvert(), demo: DEMO }),
 
   'GET /api/formulaire': (req) => { limiter(req, 'formulaire', 600, 6e5); return { sceau: nouveauSceau() }; },
   async 'POST /api/mesure'(req) {
@@ -168,6 +178,7 @@ const routes = {
   'GET /api/equipe/audience'(req) { equipe(req, 'cuisine'); return { lignes: db.prepare('SELECT * FROM mesures WHERE jour>=? ORDER BY jour').all(new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10)) }; },
 
   async 'POST /api/optin'(req) {
+    exigerTesteur(req);
     limiter(req, 'optin', 150, 6e5);
     const b = await corps(req), user = verifierSceau(b), prenom = prenomValide(b.prenom), tel = telephone(b.tel), offres = b.offres === true ? 1 : 0, t = Date.now();
     const deja = db.prepare('SELECT * FROM clients WHERE tel=?').get(tel);
@@ -190,6 +201,7 @@ const routes = {
   },
 
   async 'POST /api/commandes'(req) {
+    exigerTesteur(req);
     limiter(req, 'commande', 300, 6e5);
     const b = await corps(req);
     if (!ouvert()) refuser(409, 'Les commandes sont en pause. Réessayez dans quelques minutes.');
@@ -243,6 +255,7 @@ const routes = {
     return { creneaux: creneaux(q.get('restaurant'), q.get('date') || '') };
   },
   async 'POST /api/reservations'(req) {
+    exigerTesteur(req);
     limiter(req, 'reservation', 300, 6e5);
     const b = await corps(req), t = Date.now();
     // Tout ce qui suit est synchrone : deux demandes simultanées ne peuvent pas prendre la même place.
@@ -386,7 +399,7 @@ const serveur = http.createServer();
 const vite = DEV ? await (await import('vite')).createServer({ server: { middlewareMode: true, hmr: { server: serveur } }, appType: 'spa' }) : null;
 
 serveur.on('request', async (req, res) => {
-  const { pathname } = new URL(req.url, 'http://x');
+  const { pathname, searchParams } = new URL(req.url, 'http://x');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -399,7 +412,12 @@ serveur.on('request', async (req, res) => {
   }
   try {
     if (pathname === '/sante') { db.prepare('SELECT 1').get(); res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return; }
-    if (ACCES) res.setHeader('X-Robots-Tag', 'noindex');
+    if (ACCES || TEST) res.setHeader('X-Robots-Tag', 'noindex');
+    if (TEST && searchParams.has('test')) {
+      const bon = memeTexte(searchParams.get('test'), INVITATION);
+      res.setHeader('Cache-Control', 'no-store'); res.setHeader('Referrer-Policy', 'no-referrer');
+      res.writeHead(303, { Location: '/', ...(bon ? { 'Set-Cookie': `testeur=${INVITATION}; HttpOnly; SameSite=Lax; Path=/; Max-Age=5184000${process.env.HTTPS === '1' ? '; Secure' : ''}` } : {}) }).end(); return;
+    }
     if (!porteOuverte(req) && pathname !== '/favicon.svg') return await porte(req, res, pathname);
     if (pathname === '/acces') { res.writeHead(303, { Location: '/' }).end(); return; }
     if (!pathname.startsWith('/api/')) return vite ? vite.middlewares(req, res) : await fichier(req, res, pathname);
