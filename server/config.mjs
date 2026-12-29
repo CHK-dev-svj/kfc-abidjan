@@ -41,10 +41,6 @@ export const PAIEMENTS = ['especes', 'wave', 'orange', 'mtn', 'moov'];
 export const PREPARATION_MIN = 15;
 export const FACTEUR_TRAFIC = 1.5; // l'itinéraire brut ignore les bouchons d'Abidjan
 
-export const LIVREURS = [
-  { id: 'l1', nom: 'Livreur 1', tel: '' },
-  { id: 'l2', nom: 'Livreur 2', tel: '' },
-];
 
 // ---------- Sur place ----------
 // Le prix d'un menu est la somme des plats qui le composent : il suit la carte, y compris les ruptures.

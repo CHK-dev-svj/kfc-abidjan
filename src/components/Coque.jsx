@@ -9,7 +9,7 @@ import { BASE, lien, cheminActuel, DEMO } from '../lib/base.js';
 const Commande = lazy(() => import('./Commande.jsx'));
 
 // Lien interne : garde l'ouverture dans un nouvel onglet, sinon passe par le rideau de colonnes.
-export const quitter = () => { client.poser(null); suivis.poser([]); tables.poser([]); lieu.poser(null); brouillon.poser({}); favoris.poser([]); };
+export const quitter = () => { api('livreur/sortir', {}).catch(() => {}); client.poser(null); suivis.poser([]); tables.poser([]); lieu.poser(null); brouillon.poser({}); favoris.poser([]); };
 export const Lien = ({ vers, teinte, children, ...p }) => <a href={lien(vers)} onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); aller(vers, teinte); }} {...p}>{/\bbouton\b/.test(p.class || '') ? <span class="mot">{children}</span> : children}</a>;
 export const Marque = () => <a class="marque" href={BASE} onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); cheminActuel() === '/' ? scrollTo({ top: 0, behavior: calme() ? 'auto' : 'smooth' }) : aller('/', 'var(--rouge)'); }}><span aria-hidden="true"><i /><i /><i /></span>KFC Abidjan{DEMO && <small class="demo-mot">démo</small>}</a>;
 
@@ -40,7 +40,7 @@ export default function Coque({ flotte, scene, liens, droite, sansPanier, class:
       <header class={`barre ${haut && flotte ? '' : 'pleine'}`}>
         <Marque />
         <nav aria-label="Principale">
-          {(liens || [['/catalogues', 'Catalogues'], ['/reservation', 'Réserver une table']]).map(([h, n]) => (h[0] === '#' ? <a key={h} href={h}>{n}</a> : <Lien key={h} vers={h} teinte="var(--rouge)" aria-current={cheminActuel() === h ? 'page' : undefined}>{n}</Lien>))}
+          {(liens || [['/catalogues', 'Catalogues'], ['/reservation', 'Réserver une table'], ['/livreur', 'Livreur']]).map(([h, n]) => (h[0] === '#' ? <a key={h} href={h}>{n}</a> : <Lien key={h} vers={h} teinte="var(--rouge)" aria-current={cheminActuel() === h ? 'page' : undefined}>{n}</Lien>))}
           {recent && <Lien vers={`/suivi/${enCours.token}`}>Ma commande</Lien>}
         </nav>
         <div class="barre-fin">
@@ -49,6 +49,7 @@ export default function Coque({ flotte, scene, liens, droite, sansPanier, class:
             {!moi && <Lien vers="/compte" teinte="var(--rouge)">Créer mon compte</Lien>}
             <Lien vers="/catalogues" teinte="var(--rouge)">Catalogues</Lien>
             <Lien vers="/reservation" teinte="var(--sombre)">Réserver une table</Lien>
+            <Lien vers="/livreur" teinte="var(--sombre)">Espace livreur</Lien>
             {recent && <Lien vers={`/suivi/${enCours.token}`}>Suivre ma commande</Lien>}
             {moi && <Lien vers="/compte" teinte="var(--rouge)">Tables, commandes, favoris</Lien>}
             <Lien vers="/confidentialite">Confidentialité et cookies</Lien>

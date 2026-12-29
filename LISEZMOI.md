@@ -15,9 +15,9 @@ Puis ouvrir l'adresse affichée (http://localhost:5180 en général). Le mode `d
 | `/table/…` | Le client : billet de table, code, itinéraire, annulation |
 | `/suivi/…` | Le client : suivi en direct, ouvert après la commande |
 | `/gerant` | Le restaurant : réservations, prix et ruptures, inscrits, audience |
-| `/livreur` | Le livreur : courses, carte, position GPS, messages avec le client, code de remise |
+| `/livreur` | Le livreur : courses, carte, position GPS, messages avec le client. Sans code : le compte suffit |
 
-Les codes de l'équipe sont créés au premier démarrage dans `data/codes-equipe.txt`. Ne pas publier ce fichier.
+Seul `/gerant` demande un code. Il est créé au premier démarrage dans `data/codes-equipe.txt`. Ne pas publier ce fichier.
 Pour repartir d'une base vide : arrêter le serveur, supprimer le dossier `data`, relancer. De nouveaux codes sont créés.
 
 ## Clavier
@@ -31,7 +31,7 @@ Pour repartir d'une base vide : arrêter le serveur, supprimer le dossier `data`
 ## Modifier
 - Prix et ruptures : `/gerant`, onglet « Carte et prix ».
 - Menus sur place, horaires, nombre de places et durée d'une table : `FORMULES` et `SUR_PLACE` dans `server/config.mjs`. Le prix d'un menu est la somme de ses plats.
-- Plats, restaurants, frais de livraison, noms des livreurs : `server/config.mjs`.
+- Plats, restaurants, frais de livraison : `server/config.mjs`.
 - Photo d'un plat : remplacer `public/plats/<plat>.webp` (fond transparent).
 
 ## Les dix transitions
@@ -42,10 +42,10 @@ Elles sont dans `src/lib/gestes.jsx` et `src/gestes.css` : interrupteur écrasé
 
 | Réglage | Quoi mettre |
 |---|---|
-| `ACCES_TEST` | Facultatif. Vide : le site est visible avec un bandeau « Site en test », et seuls les téléphones invités depuis la page livreur peuvent commander. Rempli : ce mot de passe ferme tout le site |
-| `CODE_GERANT`, `CODE_L1`, `CODE_L2` | Trois codes différents de 8 chiffres : gérant, livreur 1, livreur 2 |
+| `ACCES_TEST` | Facultatif. Vide : le site est visible avec un bandeau « Site en test ». Rempli : ce mot de passe ferme tout le site |
+| `CODE_GERANT` | 8 chiffres, pour ouvrir `/gerant` |
 
-Changer un code dans les réglages déconnecte les appareils qui utilisaient l'ancien.
+Pendant le test (`DEMO=1`), toute personne peut essayer le rôle de livreur et aucun numéro de téléphone n'est montré. À l'ouverture, chaque livreur doit être autorisé une fois par le gérant, onglet « Livreurs ».
 La version gratuite s'endort après 15 minutes sans visite et perd alors ses commandes : elle ne sert qu'aux tests. Pour ouvrir au public, suivre les notes en tête de `render.yaml` (formule payante et disque), puis supprimer `ACCES_TEST` et `DEMO`.
 
 ## Mettre en ligne

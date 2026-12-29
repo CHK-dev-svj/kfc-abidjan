@@ -4,8 +4,7 @@ import Carte from '../components/Carte.jsx';
 import Reservations from '../components/Reservations.jsx';
 import { sonner } from '../lib/son.js';
 import Audience from '../components/Audience.jsx';
-import Invitation from '../components/Invitation.jsx';
-import { api, heure } from '../lib/api.js';
+import { api, heure, tel } from '../lib/api.js';
 import { Marque } from '../components/Coque.jsx';
 import { Icone } from '../lib/icones.jsx';
 import { Bascule, Onglets, Bouton } from '../lib/gestes.jsx';
@@ -32,20 +31,20 @@ export default function Gerant() {
   useEffect(() => { if (onglet === 'carte') api('carte').then((r) => setPlats(r.plats)); }, [onglet]);
   if (etat === undefined) return <div class="attente" role="status">Chargement…</div>;
   if (!etat) return <Connexion titre="Espace gérant" role="gerant" ok={recharger} />;
+  const enAttente = etat.livreurs.filter((l) => !l.valide).length;
   const aVenir = etat.tables.filter((t) => t.statut === 'confirmee').length;
   return (
     <main class="gerant">
       <header><Marque />
-        <Onglets libelle="Gérant" actif={onglet} items={[['tables', `Réservations${aVenir ? ` (${aVenir})` : ''}`], ['livreurs', 'Livreurs'], ['carte', 'Carte et prix'], ['inscrits', 'Inscrits'], ['audience', 'Audience']].map(([id, nom]) => ({ id, nom, faire: () => setOnglet(id) }))} />
+        <Onglets libelle="Gérant" actif={onglet} items={[['tables', `Réservations${aVenir ? ` (${aVenir})` : ''}`], ['livreurs', `Livreurs${enAttente ? ` (${enAttente})` : ''}`], ['carte', 'Carte et prix'], ['inscrits', 'Inscrits'], ['audience', 'Audience']].map(([id, nom]) => ({ id, nom, faire: () => setOnglet(id) }))} />
         <Bascule actif={etat.ouvert} surChange={(v) => api('equipe/ouvert', { ouvert: v }).catch((x) => setMsg(x.message))}>{etat.ouvert ? 'Commandes ouvertes' : 'Commandes en pause'}</Bascule>
         <button class="rond" onClick={quitter} aria-label="Se déconnecter"><Icone n="power" /></button></header>
       {(!lien || msg) && <p class="horsligne" role="status">{lien ? msg : 'Connexion perdue. Nouvelle tentative…'}</p>}
 
-      {onglet === 'tables' && etat.invitation && <Invitation chemin={etat.invitation} />}
       {onglet === 'tables' && <Reservations tables={etat.tables} dire={setMsg} />}
 
       {onglet === 'livreurs' && <div class="flotte"><Carte palette="jour" points={etat.livreurs.filter((l) => l.actif && l.lat).map((l) => ({ id: l.id, type: 'livreur', lat: l.lat, lng: l.lng, texte: l.nom }))} viser={{ lat: 5.345, lng: -4.0, zoom: 11 }} libelle="Position des livreurs" />
-        <ul>{etat.livreurs.map((l) => <li key={l.id}><Icone n="moped" t={24} /><div><b>{l.nom}</b><span>{l.actif ? l.vu ? `En service, vu à ${heure(l.vu)}` : 'En service, position inconnue' : 'Hors service'}</span></div></li>)}</ul></div>}
+        <ul>{etat.livreurs.map((l) => <li key={l.id}><Icone n="moped" t={24} /><div><b>{l.nom}</b><span>{tel(l.tel)}</span><span>{!l.valide ? 'Attend votre accord' : l.actif ? l.vu ? `En service, vu à ${heure(l.vu)}` : 'En service, position inconnue' : 'Hors service'}</span><Bascule actif={!!l.valide} surChange={(v) => api(`equipe/livreurs/${l.id}`, { valide: v }).catch((x) => setMsg(x.message))}>{l.valide ? 'Autorisé à livrer' : 'Non autorisé'}</Bascule></div></li>)}{!etat.livreurs.length && <li>Aucun livreur pour l’instant. Ils s’inscrivent depuis « Livreur » dans les catalogues.</li>}</ul></div>}
 
       {onglet === 'carte' && <section class="reglages"><h2>Carte et prix</h2><p>Les prix « à confirmer » sont provisoires : corrigez-les puis enregistrez.</p>{plats && <ul>{plats.map((p) => <Prix key={p.id} p={p} maj={setPlats} />)}</ul>}</section>}
 

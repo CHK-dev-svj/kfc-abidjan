@@ -28,15 +28,9 @@ services:
         value: "1"
       - key: PROXY
         value: "1"
-      - key: DEMO # site en test : bandeau, commandes réservées aux invités, livreur qui roule tout seul
+      - key: DEMO # site en test : bandeau, livreurs acceptés d'office, livreur qui peut rouler tout seul
         value: "1"
-      - key: SECRET # garde les liens d'invitation valables après un redémarrage
-        generateValue: true
       - key: ACCES_TEST # facultatif : un mot de passe ferme tout le site au lieu d'afficher le bandeau
         sync: false
       - key: CODE_GERANT # 8 chiffres : réservations, prix, audience
-        sync: false
-      - key: CODE_L1 # 8 chiffres, livreur 1
-        sync: false
-      - key: CODE_L2 # 8 chiffres, livreur 2
         sync: false

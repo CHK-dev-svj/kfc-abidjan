@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { lien } from '../lib/base.js';
 import { compterAction } from '../lib/mesure.js';
-import { lireCarte, Lien } from './Coque.jsx';
+import { lireCarte } from './Coque.jsx';
 import { api, tel as beau } from '../lib/api.js';
 import { client } from '../lib/panier.js';
 import { Bascule, BoutonBarre, useBarre } from '../lib/gestes.jsx';
@@ -20,7 +20,7 @@ export function ChampGeant({ id, label, valeur, surChange, erreur, aide, ...p })
   );
 }
 
-export default function Optin({ prefixe = 'o', bouton, surFini, offresSeules }) {
+export default function Optin({ prefixe = 'o', bouton, surFini, offresSeules, sansOffres }) {
   const c = client.utiliser();
   const [prenom, setPrenom] = useState(c?.prenom || ''), [num, setNum] = useState(c ? beau(c.tel) : ''), [offres, setOffres] = useState(false);
   const [err, setErr] = useState({}), barre = useBarre(), form = useRef();
@@ -42,15 +42,13 @@ export default function Optin({ prefixe = 'o', bouton, surFini, offresSeules }) 
     try { const r = await barre.lancer(() => api('optin', { prenom, tel: num, offres, sceau: sceau.current, site_web: piege.current.value })); compterAction('compte'); client.poser(r); surFini(r); }
     catch (x) { if (x.champ === 'sceau') sceller(); setErr({ [['prenom', 'tel'].includes(x.champ) ? x.champ : 'tout']: x.message }); }
   };
-  // Pendant le test, un inconnu ne laisse ni son nom ni son numéro.
-  const [ferme, setFerme] = useState(false);
-  useEffect(() => { lireCarte(true).then((x) => setFerme(!!x.test && !x.testeur)).catch(() => {}); }, []);
-  if (ferme) return <div class="optin optin-ferme"><p><b>Ouverture bientôt.</b> Le site est en test : les commandes, les réservations et les inscriptions ne sont pas encore ouvertes.</p><Lien class="bouton" vers="/catalogues">Regarder les plats</Lien></div>;
+  const [essai, setEssai] = useState(false);
+  useEffect(() => { lireCarte().then((x) => setEssai(!!x.test)).catch(() => {}); }, []);
   return (
     <form class="optin" ref={form} onSubmit={envoyer} noValidate>
       <ChampGeant id={`${prefixe}-prenom`} label="Votre prénom" valeur={prenom} taille={8} maxLength={20} autocomplete="given-name" autocapitalize="words" enterkeyhint="next" erreur={err.prenom} surChange={(i) => { setPrenom(i.value); setErr({ ...err, prenom: '' }); }} />
-      <ChampGeant id={`${prefixe}-tel`} label="Votre numéro" valeur={num} taille={14} type="tel" inputMode="tel" autocomplete="tel-national" enterkeyhint="go" erreur={err.tel} aide={offresSeules ? 'Un numéro ivoirien à 10 chiffres.' : 'Le restaurant s’en sert pour vous joindre. Rien d’autre sans votre accord.'} surChange={surNum} />
-      <Bascule actif={offres} aria-invalid={!!err.offres} surChange={(v) => { setOffres(v); setErr({ ...err, offres: '' }); }}>Je veux recevoir les offres KFC Abidjan par WhatsApp ou SMS. {offresSeules ? 'Je peux arrêter quand je veux.' : 'C’est facultatif, et je peux arrêter quand je veux.'}</Bascule>
+      <ChampGeant id={`${prefixe}-tel`} label="Votre numéro" valeur={num} taille={14} type="tel" inputMode="tel" autocomplete="tel-national" enterkeyhint="go" erreur={err.tel} aide={essai ? 'Site en test : 10 chiffres, vous pouvez en inventer un, par exemple 07 00 00 00 01.' : offresSeules ? 'Un numéro ivoirien à 10 chiffres.' : 'Le restaurant s’en sert pour vous joindre. Rien d’autre sans votre accord.'} surChange={surNum} />
+      {!sansOffres && <Bascule actif={offres} aria-invalid={!!err.offres} surChange={(v) => { setOffres(v); setErr({ ...err, offres: '' }); }}>Je veux recevoir les offres KFC Abidjan par WhatsApp ou SMS. {offresSeules ? 'Je peux arrêter quand je veux.' : 'C’est facultatif, et je peux arrêter quand je veux.'}</Bascule>}
       <div class="piege" aria-hidden="true"><label>Ne pas remplir<input ref={piege} name="site_web" tabIndex={-1} autocomplete="off" /></label></div>
       {(err.offres || err.tout) && <p class="erreur" role="alert">{err.offres || err.tout}</p>}
       <BoutonBarre etat={barre.etat} fait={offresSeules ? 'C’est noté' : 'Bienvenue'}>{bouton}</BoutonBarre>

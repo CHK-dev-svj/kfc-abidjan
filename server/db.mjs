@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomInt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { LIVREURS } from './config.mjs';
 
 const dossier = process.env.DATA_DIR || 'data';
 mkdirSync(dossier, { recursive: true });
@@ -27,34 +26,28 @@ export const jeton = () => randomBytes(24).toString('base64url');
 export const chiffres = (n) => Array.from({ length: n }, () => randomInt(10)).join('');
 const hacher = (code, sel) => scryptSync(code, sel, 32).toString('hex');
 
-for (const l of LIVREURS) db.prepare('INSERT OR IGNORE INTO livreurs(id,nom,tel) VALUES(?,?,?)').run(l.id, l.nom, l.tel);
+// Un livreur, c'est un appareil : il entre avec son compte, sans code. session = jeton de cet appareil.
+// valide : autorisé à livrer. essai : validé d'office pendant les tests, à revalider à l'ouverture.
+const colonnes = db.prepare("SELECT name FROM pragma_table_info('livreurs')").all().map((c) => c.name);
+for (const [c, t] of [['session', 'TEXT'], ['valide', 'INTEGER NOT NULL DEFAULT 0'], ['essai', 'INTEGER NOT NULL DEFAULT 0'], ['demande', 'INTEGER']]) if (!colonnes.includes(c)) db.exec(`ALTER TABLE livreurs ADD COLUMN ${c} ${t}`);
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS livreurs_session ON livreurs(session); DELETE FROM acces WHERE role='livreur'; DELETE FROM equipe WHERE role='livreur' AND livreur_id IN (SELECT id FROM livreurs WHERE session IS NULL);");
+/** À l'ouverture au public, les livreurs entrés pendant les tests repassent en attente de validation. */
+export function finirEssai() {
+  db.exec("DELETE FROM equipe WHERE livreur_id IN (SELECT id FROM livreurs WHERE essai=1); UPDATE livreurs SET valide=0, essai=0, actif=0 WHERE essai=1;");
+}
 
 // Anciennes bases : l'espace cuisine est devenu l'espace gérant, et les étapes de cuisine n'existent plus.
 db.exec("UPDATE acces SET id='gerant', role='gerant' WHERE id='cuisine'; DELETE FROM equipe WHERE role='cuisine'; UPDATE commandes SET statut='annulee' WHERE statut IN ('cuisine','prete');");
 
-// Chez un hébergeur, les codes viennent des réglages (CODE_GERANT, CODE_L1, CODE_L2) et changent avec eux.
-const fixes = [['gerant', 'gerant', null, process.env.CODE_GERANT ? 'CODE_GERANT' : 'CODE_CUISINE'], ...LIVREURS.map((l) => [l.id, 'livreur', l.id, `CODE_${l.id.toUpperCase()}`])].filter(([, , , v]) => process.env[v]);
-if (new Set(fixes.map(([, , , v]) => process.env[v].trim())).size !== fixes.length) throw new Error('Chaque code d’équipe doit être différent.');
-for (const [id, role, livreur, v] of fixes) {
-  const code = process.env[v].trim(), sel = randomBytes(16).toString('hex');
-  if (!/^\d{8}$/.test(code)) throw new Error(`${v} doit contenir exactement 8 chiffres.`);
-  const a = db.prepare('SELECT * FROM acces WHERE id=?').get(id);
-  if (a && hacher(code, a.sel) === a.hash) continue;
-  db.prepare('INSERT INTO acces VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sel=excluded.sel, hash=excluded.hash').run(id, role, livreur, sel, hacher(code, sel));
-  db.prepare('DELETE FROM equipe WHERE role=? AND livreur_id IS ?').run(role, livreur); // un code changé ferme les sessions ouvertes
-}
-
-// Premier démarrage sans ces réglages : un code aléatoire par personne, écrit dans un fichier local.
-if (!db.prepare('SELECT 1 FROM acces LIMIT 1').get()) {
-  const lignes = ["Codes d'accès de l'équipe. Fichier local, à ne pas publier.", ''];
-  const creer = (id, role, livreur, nom) => {
-    const code = chiffres(6), sel = randomBytes(16).toString('hex');
-    db.prepare('INSERT INTO acces VALUES(?,?,?,?,?)').run(id, role, livreur, sel, hacher(code, sel));
-    lignes.push(`${nom.padEnd(14)} ${code}   /${role}`);
-  };
-  creer('gerant', 'gerant', null, 'Gérant');
-  for (const l of LIVREURS) creer(l.id, 'livreur', l.id, l.nom);
-  writeFileSync(`${dossier}/codes-equipe.txt`, lignes.join('\r\n') + '\r\n');
+// Seul le gérant a un code. Chez un hébergeur, il vient des réglages (CODE_GERANT) et change avec eux.
+const poserCode = (code) => { const sel = randomBytes(16).toString('hex'); db.prepare("INSERT INTO acces VALUES('gerant','gerant',NULL,?,?) ON CONFLICT(id) DO UPDATE SET sel=excluded.sel, hash=excluded.hash").run(sel, hacher(code, sel)); };
+const fixe = (process.env.CODE_GERANT || process.env.CODE_CUISINE || '').trim(), actuel = db.prepare("SELECT * FROM acces WHERE id='gerant'").get();
+if (fixe) {
+  if (!/^\d{8}$/.test(fixe)) throw new Error('CODE_GERANT doit contenir exactement 8 chiffres.');
+  if (!actuel || hacher(fixe, actuel.sel) !== actuel.hash) { poserCode(fixe); db.exec("DELETE FROM equipe WHERE role='gerant'"); } // un code changé ferme les sessions ouvertes
+} else if (!actuel) {
+  const code = chiffres(6); poserCode(code);
+  writeFileSync(`${dossier}/codes-equipe.txt`, `Code du gérant. Fichier local, à ne pas publier.\r\n\r\nGérant         ${code}   /gerant\r\n`);
 }
 
 export function verifierCode(code) {

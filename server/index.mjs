@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { db, jeton, chiffres, verifierCode, fichierCodes, reglage, regler, purger } from './db.mjs';
+import { db, jeton, chiffres, verifierCode, fichierCodes, reglage, regler, purger, finirEssai } from './db.mjs';
 import { estConnue } from '../src/lib/entetes.js';
 import { PLATS, RESTAURANTS, FRAIS, PAIEMENTS, PREPARATION_MIN, SUR_PLACE } from './config.mjs';
 import { devis } from './geo.mjs';
@@ -50,15 +50,9 @@ const ACCES = (process.env.ACCES_TEST || '').trim(), PASSE = ACCES && signer(`ac
 const memeTexte = (a, b) => { const x = createHmac('sha256', SECRET).update(a).digest(), y = createHmac('sha256', SECRET).update(b).digest(); return timingSafeEqual(x, y); };
 const porteOuverte = (req) => !ACCES || memeTexte(/(?:^|;\s*)acces=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || '', PASSE);
 const pagePorte = (faux) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Accès réservé</title><link rel="icon" href="/favicon.svg"><style>*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#e4002b;color:#fff;font:17px/1.5 system-ui,sans-serif}form{width:min(420px,100%);display:grid;gap:16px}h1{margin:0;font-size:2.2rem;line-height:1.05}p{margin:0}label{font-weight:600}input,button{width:100%;min-height:54px;border:0;border-radius:12px;font:inherit;padding:0 18px}input{background:#fff;color:#21080d}button{background:#3d0510;color:#fff;font-weight:650;cursor:pointer}:focus-visible{outline:3px solid #fff;outline-offset:3px}</style></head><body><form method="post" action="/acces"><h1>Version de test</h1><p>Ce site est en préparation. Entrez le mot de passe reçu de l’équipe.</p>${faux ? '<p role="alert"><b>Mot de passe incorrect.</b></p>' : ''}<label for="p">Mot de passe</label><input id="p" name="p" type="password" autocomplete="current-password" required autofocus><button>Entrer</button></form></body></html>`;
-// Site en test (DEMO=1) sans mot de passe : tout le monde regarde, mais seuls l'équipe et les téléphones invités commandent.
-const TEST = process.env.DEMO === '1' && !ACCES, INVITATION = signer('testeur');
-function peutTester(req) {
-  if (!TEST) return true;
-  const c = req.headers.cookie || '';
-  if (memeTexte(/(?:^|;\s*)testeur=([\w-]+)/.exec(c)?.[1] || '', INVITATION)) return true;
-  return [...c.matchAll(/(?:^|;\s*)equipe_\w+=([\w-]+)/g)].some((m) => db.prepare('SELECT 1 FROM equipe WHERE jeton=? AND expire>?').get(m[1], Date.now()));
-}
-const exigerTesteur = (req) => { if (!peutTester(req)) refuser(403, 'Site en test : les commandes et les réservations ne sont pas encore ouvertes.', 'test'); };
+// Site en test (DEMO=1) : un bandeau l'annonce, et personne ne voit le numéro de téléphone d'un autre.
+const TEST = process.env.DEMO === '1' && !ACCES;
+if (!DEMO) finirEssai();
 async function porte(req, res, pathname) {
   res.setHeader('X-Robots-Tag', 'noindex'); res.setHeader('Cache-Control', 'no-store');
   if (pathname === '/acces' && req.method === 'POST') {
@@ -85,17 +79,17 @@ const prises = (restaurant) => db.prepare("SELECT debut, personnes FROM reservat
 const creneaux = (restaurant, date, t = Date.now()) => calculerCreneaux(prises(restaurant), date, t);
 
 // ---------- Vues ----------
-const livreur = (id) => (id ? db.prepare('SELECT id,nom,tel,actif,lat,lng,vu FROM livreurs WHERE id=?').get(id) : null);
+const livreur = (id) => { const l = id && db.prepare('SELECT id,nom,tel,actif,lat,lng,vu FROM livreurs WHERE id=?').get(id); return l ? { ...l, tel: TEST ? '' : l.tel } : null; };
 
 function vueBase(c) {
   return vueCommande({ ...c, lignes: JSON.parse(c.lignes), trajet: JSON.parse(c.trajet), histo: JSON.parse(c.histo) }, livreur(c.livreur_id));
 }
 const messages = (id) => db.prepare('SELECT id, de, texte, le FROM messages WHERE commande_id=? ORDER BY id DESC LIMIT 80').all(id).reverse();
 const vueClient = (c) => ({
-  ...vueBase(c), prenom: c.prenom, code: c.code, messages: messages(c.id),
+  ...vueBase(c), prenom: c.prenom, messages: messages(c.id),
   offres: !!db.prepare('SELECT offres FROM clients WHERE id=?').get(c.client_id)?.offres,
 });
-const vueEquipe = (c) => ({ ...vueBase(c), prenom: c.prenom, tel: c.tel }); // jamais le code de remise
+const vueEquipe = (c) => ({ ...vueBase(c), prenom: c.prenom, tel: TEST ? '' : c.tel });
 
 const vueTable = (r) => vueReservation({ ...r, formules: JSON.parse(r.formules) });
 const vueTableClient = (r) => ({ ...vueTable(r), code: r.code });
@@ -110,8 +104,8 @@ function commandesPour(s) {
   });
 }
 const etatEquipe = (s) => ({
-  commandes: commandesPour(s), ouvert: ouvert(), role: s.role, demo: DEMO, moi: livreur(s.livreur_id), ...(TEST ? { invitation: `/?test=${INVITATION}` } : {}),
-  ...(s.role === 'gerant' ? { livreurs: db.prepare('SELECT id,nom,actif,lat,lng,vu FROM livreurs').all(), inscrits: db.prepare('SELECT COUNT(*) n, SUM(offres) o FROM clients').get(), tables: db.prepare('SELECT * FROM reservations WHERE debut>? ORDER BY debut LIMIT 400').all(Date.now() - 12 * 3600e3).map(vueTableEquipe) } : {}),
+  commandes: commandesPour(s), ouvert: ouvert(), role: s.role, demo: DEMO, moi: livreur(s.livreur_id),
+  ...(s.role === 'gerant' ? { livreurs: db.prepare('SELECT id,nom,tel,actif,lat,lng,vu,valide,demande FROM livreurs WHERE session IS NOT NULL ORDER BY valide, demande DESC LIMIT 100').all(), inscrits: db.prepare('SELECT COUNT(*) n, SUM(offres) o FROM clients').get(), tables: db.prepare('SELECT * FROM reservations WHERE debut>? ORDER BY debut LIMIT 400').all(Date.now() - 12 * 3600e3).map(vueTableEquipe) } : {}),
 });
 
 // ---------- Temps réel (SSE) ----------
@@ -171,7 +165,7 @@ function etape(c, statut, plus = {}) {
 
 // ---------- Routes ----------
 const routes = {
-  'GET /api/carte': (req) => ({ ...(TEST ? { test: true, testeur: peutTester(req) } : {}), plats: carte(), formules: formules(), surPlace: SUR_PLACE, restaurants: RESTAURANTS, frais: FRAIS, ouvert: ouvert(), demo: DEMO }),
+  'GET /api/carte': () => ({ ...(TEST ? { test: true } : {}), plats: carte(), formules: formules(), surPlace: SUR_PLACE, restaurants: RESTAURANTS, frais: FRAIS, ouvert: ouvert(), demo: DEMO }),
 
   'GET /api/formulaire': (req) => { limiter(req, 'formulaire', 600, 6e5); return { sceau: nouveauSceau() }; },
   async 'POST /api/mesure'(req) {
@@ -181,7 +175,6 @@ const routes = {
   'GET /api/equipe/audience'(req) { equipe(req, 'gerant'); return { lignes: db.prepare('SELECT * FROM mesures WHERE jour>=? ORDER BY jour').all(new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10)) }; },
 
   async 'POST /api/optin'(req) {
-    exigerTesteur(req);
     limiter(req, 'optin', 150, 6e5);
     const b = await corps(req), user = verifierSceau(b), prenom = prenomValide(b.prenom), tel = telephone(b.tel), offres = b.offres === true ? 1 : 0, t = Date.now();
     const deja = db.prepare('SELECT * FROM clients WHERE tel=?').get(tel);
@@ -204,7 +197,6 @@ const routes = {
   },
 
   async 'POST /api/commandes'(req) {
-    exigerTesteur(req);
     limiter(req, 'commande', 300, 6e5);
     const b = await corps(req);
     if (!ouvert()) refuser(409, 'Les commandes sont en pause. Réessayez dans quelques minutes.');
@@ -259,7 +251,6 @@ const routes = {
     return { creneaux: creneaux(q.get('restaurant'), q.get('date') || '') };
   },
   async 'POST /api/reservations'(req) {
-    exigerTesteur(req);
     limiter(req, 'reservation', 300, 6e5);
     const b = await corps(req), t = Date.now();
     // Tout ce qui suit est synchrone : deux demandes simultanées ne peuvent pas prendre la même place.
@@ -332,8 +323,6 @@ const routes = {
     if (vers === 'route') { if (c.statut !== 'prise') refuser(409, 'Cette commande a déjà changé d’étape.'); return vueEquipe(etape(c, 'route')); }
     if (vers === 'livree') {
       if (c.statut !== 'route') refuser(409, 'Récupérez d’abord la commande.');
-      if (c.essais >= 6) refuser(429, 'Trop d’essais. Appelez le restaurant.');
-      if (texte(b.code, 8) !== c.code) { db.prepare('UPDATE commandes SET essais=essais+1 WHERE id=?').run(c.id); refuser(400, 'Code incorrect. Demandez les 4 chiffres au client.', 'code'); }
       return vueEquipe(etape(c, 'livree'));
     }
     refuser(400, 'Étape inconnue.');
@@ -342,8 +331,31 @@ const routes = {
     const s = equipe(req, 'livreur'), c = db.prepare('SELECT * FROM commandes WHERE id=? AND livreur_id=?').get(Number(id), s.livreur_id) || refuser(403, 'Cette course n’est pas la vôtre.');
     ecrire(c, 'livreur', (await corps(req)).texte); return { ok: true };
   },
+  // Devenir livreur : le compte client suffit. Pendant les tests, l'accès est immédiat ; ensuite, le gérant valide une fois.
+  async 'POST /api/livreur/entrer'(req, res) {
+    limiter(req, 'entrer', 120, 6e5);
+    const c = db.prepare('SELECT s.jeton, s.prenom, c.tel FROM sessions s JOIN clients c ON c.id=s.client_id WHERE s.jeton=?').get(texte((await corps(req)).jeton, 64)) || refuser(401, 'Entrez votre prénom et votre numéro pour commencer.', 'optin');
+    let l = db.prepare('SELECT * FROM livreurs WHERE session=?').get(c.jeton);
+    if (!l) { db.prepare('INSERT INTO livreurs(id,nom,tel,session,valide,essai,demande) VALUES(?,?,?,?,?,?,?)').run(`d${jeton().slice(0, 10)}`, c.prenom, c.tel, c.jeton, DEMO ? 1 : 0, DEMO ? 1 : 0, Date.now()); l = db.prepare('SELECT * FROM livreurs WHERE session=?').get(c.jeton); diffuser(null); }
+    if (!l.valide) refuser(403, 'Votre demande est envoyée au restaurant. Revenez ici quand il vous a validé.', 'attente');
+    const j = jeton(); db.prepare('INSERT INTO equipe VALUES(?,?,?,?)').run(j, 'livreur', l.id, Date.now() + 30 * 864e5); db.prepare('UPDATE livreurs SET actif=1 WHERE id=?').run(l.id);
+    res.setHeader('Set-Cookie', `equipe_livreur=${j}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${process.env.HTTPS === '1' ? '; Secure' : ''}`);
+    diffuser(null); return { ok: true };
+  },
+  'POST /api/livreur/sortir'(req, res) {
+    const j = /(?:^|;\s*)equipe_livreur=([\w-]+)/.exec(req.headers.cookie || '')?.[1], s = j && db.prepare('SELECT * FROM equipe WHERE jeton=?').get(j);
+    if (s) { db.prepare('DELETE FROM equipe WHERE jeton=?').run(j); db.prepare('UPDATE livreurs SET actif=0 WHERE id=?').run(s.livreur_id); diffuser(null); }
+    res.setHeader('Set-Cookie', 'equipe_livreur=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); return { ok: true };
+  },
+  async 'POST /api/equipe/livreurs/:id'(req, res, [id]) {
+    equipe(req, 'gerant'); const valide = (await corps(req)).valide === true ? 1 : 0;
+    if (!db.prepare('UPDATE livreurs SET valide=?, essai=0 WHERE id=?').run(valide, id).changes) refuser(404, 'Livreur introuvable.');
+    if (!valide) { db.prepare('DELETE FROM equipe WHERE livreur_id=?').run(id); db.prepare('UPDATE livreurs SET actif=0 WHERE id=?').run(id); for (const c of db.prepare("SELECT * FROM commandes WHERE livreur_id=? AND statut='prise'").all(id)) { db.prepare('DELETE FROM messages WHERE commande_id=?').run(c.id); etape(c, 'nouvelle', { livreur: null }); } }
+    diffuser(null); return { ok: true };
+  },
   async 'POST /api/livreur/position'(req) {
-    const s = equipe(req, 'livreur'), p = position(await corps(req));
+    const s = equipe(req, 'livreur'), b = await corps(req); let p;
+    try { p = position(b); } catch { refuser(400, 'Vous êtes hors d’Abidjan : le client ne peut pas vous voir sur la carte.', 'position'); }
     db.prepare('UPDATE livreurs SET lat=?,lng=?,vu=? WHERE id=?').run(p.lat, p.lng, Date.now(), s.livreur_id);
     for (const c of db.prepare("SELECT * FROM commandes WHERE livreur_id=? AND statut IN ('prise','route')").all(s.livreur_id))
       for (const r of fluxClients.get(c.token) || []) envoyer(r, vueClient(c));
@@ -405,7 +417,7 @@ const serveur = http.createServer();
 const vite = DEV ? await (await import('vite')).createServer({ server: { middlewareMode: true, hmr: { server: serveur } }, appType: 'spa' }) : null;
 
 serveur.on('request', async (req, res) => {
-  const { pathname, searchParams } = new URL(req.url, 'http://x');
+  const { pathname } = new URL(req.url, 'http://x');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -419,11 +431,6 @@ serveur.on('request', async (req, res) => {
   try {
     if (pathname === '/sante') { db.prepare('SELECT 1').get(); res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return; }
     if (ACCES || TEST) res.setHeader('X-Robots-Tag', 'noindex');
-    if (TEST && searchParams.has('test')) {
-      const bon = memeTexte(searchParams.get('test'), INVITATION);
-      res.setHeader('Cache-Control', 'no-store'); res.setHeader('Referrer-Policy', 'no-referrer');
-      res.writeHead(303, { Location: '/', ...(bon ? { 'Set-Cookie': `testeur=${INVITATION}; HttpOnly; SameSite=Lax; Path=/; Max-Age=5184000${process.env.HTTPS === '1' ? '; Secure' : ''}` } : {}) }).end(); return;
-    }
     if (!porteOuverte(req) && pathname !== '/favicon.svg') return await porte(req, res, pathname);
     if (pathname === '/acces') { res.writeHead(303, { Location: '/' }).end(); return; }
     if (!pathname.startsWith('/api/')) return vite ? vite.middlewares(req, res) : await fichier(req, res, pathname);

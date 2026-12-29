@@ -47,7 +47,7 @@ export default function Accueil() {
   useEffect(() => { const t = setTimeout(() => { import('./Catalogues.jsx'); import('./Compte.jsx'); }, 2500); return () => clearTimeout(t); }, []);
   const versListe = (id) => { const e = document.getElementById(`plat-${id}`); e?.scrollIntoView({ block: 'center', behavior: calme() ? 'auto' : 'smooth' }); e?.querySelector('button').focus({ preventScroll: true }); };
   return (
-    <Coque flotte scene="plat" liens={[['#carte', 'La carte'], ['#livraison', 'Livraison'], ['/reservation', 'Réserver une table'], ['#restaurants', 'Restaurants']]}>
+    <Coque flotte scene="plat" liens={[['#carte', 'La carte'], ['#livraison', 'Livraison'], ['/reservation', 'Réserver une table'], ['#restaurants', 'Restaurants'], ['/livreur', 'Livreur']]}>
       {({ plats, restaurants, sac, ajout, boite, ouvrirPanier, moi }) => <>
         <Vitrine plats={plats} bloque={!!boite} surPanier={ouvrirPanier} surListe={versListe} cibleVol={sac} />
         <section class="menu" id="carte">

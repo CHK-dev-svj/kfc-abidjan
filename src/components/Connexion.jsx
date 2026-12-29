@@ -26,7 +26,7 @@ export default function Connexion({ titre, role, ok }) {
     <main class="connexion"><Marque />
       <form onSubmit={envoyer} noValidate><h1>{titre}</h1>
         <ChampGeant id="code" label="Votre code" valeur={code} taille={8} maxLength={8} inputMode="numeric" autocomplete="one-time-code" erreur={err} surChange={(i) => { setCode(i.value.replace(/\D/g, '')); setErr(''); }} />
-        {DEMO && <p>Démonstration : tapez {role === 'gerant' ? '111111' : '222222'}. Ouvrez le livreur et le suivi du client dans deux onglets du même téléphone.</p>}
+        {DEMO && <p>Démonstration : tapez 111111.</p>}
         <Bouton disabled={envoi || code.length < 6}>Entrer</Bouton></form>
     </main>
   );
